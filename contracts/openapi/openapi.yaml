@@ -68,7 +68,7 @@ paths:
       tags: [resources]
       summary: Subida de un recurso y creación del trabajo de ingesta
       operationId: createResource
-      description: Guarda el original y encola el trabajo. Con la fase 4 habilitada, los formatos documentales admitidos se indexan automáticamente.
+      description: Guarda el original y encola el trabajo. Con el procesamiento de texto habilitado, se indexan automáticamente los documentos y se transcriben los audios y vídeos admitidos.
       parameters:
         - $ref: "#/components/parameters/TenantID"
         - in: header
@@ -135,7 +135,7 @@ paths:
   /v1/resources/{id}/index:
     post:
       tags: [resources]
-      summary: Encola el procesamiento de un documento ya almacenado
+      summary: Encola el indexado de un documento o la transcripción de un audio o vídeo ya almacenado
       operationId: indexResource
       parameters:
         - $ref: "#/components/parameters/TenantID"
@@ -202,7 +202,7 @@ paths:
       tags: [search]
       summary: Búsqueda semántica directa, sin agente
       operationId: search
-      description: Busca fragmentos de documentos indexados del tenant con BGE-M3.
+      description: Busca fragmentos de documentos y transcripciones del tenant con BGE-M3.
       parameters:
         - $ref: "#/components/parameters/TenantID"
       requestBody:
@@ -237,7 +237,7 @@ paths:
   /v1/queries:
     post:
       tags: [queries]
-      summary: Responde una pregunta con fuentes documentales
+      summary: Responde una pregunta con citas de documentos y transcripciones
       operationId: query
       description: Recupera y reordena fragmentos del tenant antes de generar una respuesta. Puede realizar búsquedas adicionales dentro del mismo ámbito.
       parameters:
@@ -389,6 +389,8 @@ components:
         section: {type: string}
         sheet: {type: string}
         cells: {type: string}
+        start_ms: {type: integer, format: int64, minimum: 0, description: Inicio del fragmento de transcripción en milisegundos desde el comienzo del original.}
+        end_ms: {type: integer, format: int64, minimum: 1, description: Fin del fragmento de transcripción en milisegundos desde el comienzo del original.}
     QueryAnswer:
       type: object
       required: [status, answer, sources]
@@ -415,6 +417,8 @@ components:
         section: {type: string}
         sheet: {type: string}
         cells: {type: string}
+        start_ms: {type: integer, format: int64, minimum: 0, description: Inicio del fragmento citado en milisegundos desde el comienzo del original.}
+        end_ms: {type: integer, format: int64, minimum: 1, description: Fin del fragmento citado en milisegundos desde el comienzo del original.}
     Error:
       type: object
       required: [code, message]

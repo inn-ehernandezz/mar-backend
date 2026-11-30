@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 GO ?= go
 DOCUMENTS_COMPOSE := docker compose -f compose.yaml -f compose.documents.yaml --profile app --profile messaging --profile documents
-QUERIES_COMPOSE := $(DOCUMENTS_COMPOSE) -f compose.queries.yaml -f compose.queries.gpu.yaml --profile queries
+QUERIES_COMPOSE := $(DOCUMENTS_COMPOSE) -f compose.queries.yaml -f compose.queries.gpu.yaml
 ALL_QUERY_MODELS := $(QUERIES_COMPOSE) --profile query-gpu --profile query-backup
 
 .DEFAULT_GOAL := help
@@ -49,10 +49,10 @@ up-full: image ## Construye y levanta la pila completa, incluido el backend Go
 up-ingestion: image ## Levanta la pila completa con Service Bus y worker
 	MAR_SERVICEBUS_ENABLED=true docker compose --profile app --profile messaging up -d
 
-up-documents: ## Levanta la fase documental con detección de GPU para BGE-M3
+up-documents: ## Levanta la fase documental con GPU para BGE-M3 y Whisper
 	bash deploy/docker/start-documents.sh all $(DOCUMENTS_COMPOSE)
 
-up-document-models: ## Levanta el extractor y BGE-M3 con detección de GPU
+up-document-models: ## Levanta el extractor y BGE-M3 con GPU
 	bash deploy/docker/start-documents.sh models $(DOCUMENTS_COMPOSE)
 
 stop-documents: ## Detiene la fase documental conservando contenedores y datos
@@ -64,7 +64,7 @@ documents-ps: ## Muestra el estado de la pila documental
 documents-logs: ## Sigue los registros del worker, el extractor y el modelo
 	$(DOCUMENTS_COMPOSE) logs -f api worker media embeddings
 
-up-queries: ## Levanta la fase 5 con preferencia por GPU y respaldo en CPU
+up-queries: ## Levanta las consultas con GPU obligatoria por defecto
 	bash deploy/docker/start-documents.sh queries $(QUERIES_COMPOSE)
 
 stop-queries: ## Detiene toda la pila de la fase 5 conservando los datos

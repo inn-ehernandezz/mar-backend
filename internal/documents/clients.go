@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"mar-backend/internal/platform/inference"
 	"mar-backend/internal/storage"
@@ -45,7 +46,13 @@ type HTTPExtractor struct {
 }
 
 func (e HTTPExtractor) Extract(ctx context.Context, resource storage.Resource, body io.Reader) ([]Fragment, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(e.URL, "/")+"/extract", body)
+	path, timeout := "/extract", 5*time.Minute
+	if MediaPipeline(resource.ContentType) != "" {
+		path, timeout = "/transcribe", 17*time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(e.URL, "/")+path, body)
 	if err != nil {
 		return nil, err
 	}

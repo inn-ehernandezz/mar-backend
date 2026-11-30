@@ -62,7 +62,7 @@ start_query_gpu() {
 }
 
 start_query_models() {
-    local query_gpu_timeout=${MAR_RAG_GPU_START_TIMEOUT:-180}
+    local query_gpu_timeout=${MAR_RAG_GPU_START_TIMEOUT:-$timeout}
     if [[ ! "$query_gpu_timeout" =~ ^[1-9][0-9]*$ ]]; then
         printf 'MAR_RAG_GPU_START_TIMEOUT debe ser un entero positivo en segundos.\n' >&2
         return 2
@@ -72,19 +72,22 @@ start_query_models() {
     export MAR_MODEL_RERANKER_GPU_URL=
     export MAR_MODEL_BGE_M3_CPU_URL=
 
-    # These services are already running when the API has to fall back mid-request.
-    "${compose[@]}" up -d --no-deps --wait --wait-timeout "$timeout" qwen3 reranker
-    if "$embedding_on_gpu"; then
-        "${compose[@]}" up -d --no-deps --wait --wait-timeout "$timeout" embeddings-cpu
-        export MAR_MODEL_BGE_M3_CPU_URL=http://embeddings-cpu:80
+    if [[ "$query_accelerator" == gpu ]]; then
+        "${compose[@]}" --profile query-backup stop qwen3 reranker embeddings-cpu
     else
-        "${compose[@]}" --profile query-backup stop embeddings-cpu
+        "${compose[@]}" up -d --no-deps --wait --wait-timeout "$timeout" qwen3 reranker
+        if "$embedding_on_gpu"; then
+            "${compose[@]}" up -d --no-deps --wait --wait-timeout "$timeout" embeddings-cpu
+            export MAR_MODEL_BGE_M3_CPU_URL=http://embeddings-cpu:80
+        else
+            "${compose[@]}" --profile query-backup stop embeddings-cpu
+        fi
     fi
 
     if [[ "$query_accelerator" != cpu ]] &&
         { start_query_gpu qwen3-gpu nvidia 6656 || start_query_gpu qwen3-gpu amd 6656; }; then
         export MAR_MODEL_QWEN3_GPU_URL=http://qwen3-gpu:8000
-    else
+    elif [[ "$query_accelerator" != gpu ]]; then
         "${compose[@]}" --profile query-gpu stop qwen3-gpu
         printf 'Qwen3: CPU.\n'
     fi
@@ -92,14 +95,20 @@ start_query_models() {
     if [[ "$query_accelerator" != cpu ]] &&
         { start_query_gpu reranker-gpu nvidia 3072 || start_query_gpu reranker-gpu amd 3072; }; then
         export MAR_MODEL_RERANKER_GPU_URL=http://reranker-gpu:8000
-    else
+    elif [[ "$query_accelerator" != gpu ]]; then
         "${compose[@]}" --profile query-gpu stop reranker-gpu
         printf 'Reranker: CPU.\n'
     fi
 
-    if [[ "$query_accelerator" == gpu ]] &&
-        [[ -z "$MAR_MODEL_QWEN3_GPU_URL" || -z "$MAR_MODEL_RERANKER_GPU_URL" ]]; then
-        printf 'El modo gpu requiere que Qwen3 y el reranker arranquen en GPU.\n' >&2
-        return 1
+    if [[ "$query_accelerator" == gpu ]]; then
+        if [[ -z "$MAR_MODEL_QWEN3_GPU_URL" || -z "$MAR_MODEL_RERANKER_GPU_URL" ]]; then
+            printf 'El modo gpu requiere que Qwen3 y el reranker arranquen en GPU.\n' >&2
+            return 1
+        fi
+        # The API targets the GPU directly, including when a model is busy or fails.
+        export MAR_MODEL_QWEN3_URL="$MAR_MODEL_QWEN3_GPU_URL"
+        export MAR_MODEL_RERANKER_URL="$MAR_MODEL_RERANKER_GPU_URL"
+        export MAR_MODEL_QWEN3_GPU_URL=
+        export MAR_MODEL_RERANKER_GPU_URL=
     fi
 }

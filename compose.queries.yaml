@@ -1,7 +1,7 @@
 # Servidores de CPU de la fase 5, también disponibles como respaldo.
 x-query-model: &query-model
   image: "${MAR_RAG_VLLM_IMAGE:-vllm/vllm-openai-cpu:v0.17.1-x86_64}"
-  profiles: [queries]
+  profiles: [query-backup]
   restart: unless-stopped
   networks: [mar]
   volumes:

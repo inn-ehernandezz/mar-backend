@@ -2,7 +2,9 @@ package rag
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -77,5 +79,41 @@ func TestRankQuotedSentencesUsesTheOriginalQuestionAndKeepsProvenance(t *testing
 	got, err := service.rankQuotedSentences(t.Context(), question, []passageQuote{{ID: 6, Text: opening + " " + answer}})
 	if err != nil || !slices.Equal(got, []passageQuote{{ID: 6, Text: answer}}) {
 		t.Fatalf("citas %v, error %v", got, err)
+	}
+}
+
+type testChat func([]Message, json.RawMessage) Message
+
+func (c testChat) Complete(_ context.Context, messages []Message, _ []Tool, schema json.RawMessage) (Message, error) {
+	return c(messages, schema), nil
+}
+
+func TestRejectsIncompleteAnswerWithAValidCitation(t *testing.T) {
+	const question = "¿Qué tres ideas se defienden cada día?"
+	const passage = "Las ideas de justicia, libertad e igualdad se defienden cada día."
+	calls := 0
+	session := querySession{
+		sources: []Source{{FragmentID: "speech", Text: passage}},
+		service: &Service{Chat: testChat(func(messages []Message, schema json.RawMessage) Message {
+			calls++
+			switch string(schema) {
+			case answerSchema:
+				return Message{Content: `{"answer":"Se defienden cada día.","source_ids":[1]}`}
+			case verificationSchema:
+				input := messages[1].Content
+				if !strings.Contains(input, question) || !strings.Contains(input, passage) ||
+					!strings.Contains(input, `"answer":"Se defienden cada día."`) {
+					t.Fatalf("missing question, answer or cited text: %s", input)
+				}
+				return Message{Content: `{"supported":false,"reason":"La respuesta no enumera las ideas."}`}
+			default:
+				t.Fatalf("unexpected schema: %s", schema)
+				return Message{}
+			}
+		})},
+	}
+	got, err := session.generate(t.Context(), question, []passageQuote{{ID: 1, Text: passage}})
+	if err != nil || got.Status != "insufficient_evidence" || len(got.Sources) != 0 || calls != 2 {
+		t.Fatalf("incomplete answer accepted: %+v, calls=%d, err=%v", got, calls, err)
 	}
 }

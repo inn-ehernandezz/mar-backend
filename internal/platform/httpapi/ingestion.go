@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -122,6 +123,22 @@ func uploadType(filename string, prefix []byte) string {
 		case ".pptx":
 			return "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 		}
+	case "application/octet-stream":
+		switch {
+		case bytes.HasPrefix(prefix, []byte("fLaC")):
+			return "audio/flac"
+		case len(prefix) >= 12 && string(prefix[4:8]) == "ftyp":
+			switch string(prefix[8:12]) {
+			case "M4A ":
+				return "audio/mp4"
+			case "qt  ":
+				return "video/quicktime"
+			}
+		case strings.EqualFold(filepath.Ext(filename), ".mp3") && len(prefix) >= 4 &&
+			prefix[0] == 0xff && prefix[1]&0xe6 == 0xe2 && prefix[1]&0x18 != 0x08 &&
+			prefix[2]&0xf0 != 0 && prefix[2]&0xf0 != 0xf0 && prefix[2]&0x0c != 0x0c:
+			return "audio/mpeg"
+		}
 	}
 	return ""
 }
@@ -201,8 +218,8 @@ type jobResponse struct {
 
 func (deps RouterDeps) ingestionError(c *gin.Context, err error) {
 	switch {
-	case errors.Is(err, ingestion.ErrUnsupportedDocument):
-		err = apierr.New(apierr.CodeUnsupportedMediaType, "formato documental no admitido").Wrap(err)
+	case errors.Is(err, ingestion.ErrUnsupportedIndexType):
+		err = apierr.New(apierr.CodeUnsupportedMediaType, "formato no admitido para indexado").Wrap(err)
 	case errors.Is(err, storage.ErrNotFound):
 		err = apierr.NotFound("recurso o trabajo no encontrado").Wrap(err)
 	case errors.Is(err, storage.ErrConflict), errors.Is(err, storage.ErrInvalidTransition):

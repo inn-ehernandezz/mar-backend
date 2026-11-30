@@ -105,6 +105,12 @@ func TestQueryRanksEvidenceAndAnswersWithVerifiedSource(t *testing.T) {
 					t.Errorf("solo deben llegar las citas comprobadas a la redacción: %+v", body)
 				}
 				result.Content = `{"answer":"` + expectedAnswer + `","source_ids":[1,1]}`
+			case 5:
+				if len(body.Tools) != 0 || len(body.Messages) != 2 || !strings.Contains(body.Messages[1].Content, expectedAnswer) ||
+					!strings.Contains(body.Messages[1].Content, fragmentText) {
+					t.Errorf("verificación final incompleta: %+v", body)
+				}
+				result.Content = `{"reason":"La respuesta coincide con el importe citado.","supported":true}`
 			default:
 				t.Errorf("turno fuera de presupuesto %d", turns)
 			}
@@ -135,7 +141,7 @@ func TestQueryRanksEvidenceAndAnswersWithVerifiedSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	if result.Status != "answered" || result.Answer != expectedAnswer || len(result.Sources) != 1 || result.Sources[0].Page != 6 ||
-		result.Sources[0].FragmentID != "segundo" || searches != 2 || ranks != 2 || turns != 4 {
+		result.Sources[0].FragmentID != "segundo" || searches != 2 || ranks != 2 || turns != 5 {
 		t.Fatalf("respuesta o llamadas inesperadas: %+v (búsquedas %d, rerank %d, turnos %d)", result, searches, ranks, turns)
 	}
 }

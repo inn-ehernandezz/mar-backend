@@ -4,7 +4,7 @@ set -euo pipefail
 scope=$1
 shift
 compose=("$@")
-accelerator=${MAR_DOCUMENT_ACCELERATOR:-auto}
+accelerator=${MAR_DOCUMENT_ACCELERATOR:-gpu}
 query_accelerator=${MAR_RAG_ACCELERATOR:-$accelerator}
 timeout=${MAR_DOCUMENT_START_TIMEOUT:-600}
 
@@ -54,6 +54,7 @@ nvidia_tag_for() {
 
 nvidia_tag=
 nvidia_device=
+gpu_list=
 query_gpu_requested=false
 if [[ "$scope" == queries && "$query_accelerator" != cpu ]]; then
     query_gpu_requested=true
@@ -78,8 +79,6 @@ if { [[ "$accelerator" != cpu ]] || "$query_gpu_requested"; } &&
                 nvidia_device=$uuid
             fi
         done <<< "$gpu_list"
-    elif [[ "$accelerator" == gpu ]]; then
-        printf '%s\n' "$gpu_list" >&2
     fi
 fi
 
@@ -127,19 +126,20 @@ if [[ -n "$nvidia_device" ]]; then
     export MAR_DOCUMENT_GPU_DEVICE="$nvidia_device"
 fi
 
-if [[ "$accelerator" == gpu && -z "$nvidia_tag" && -z "$amd_device" ]]; then
+if [[ -z "$nvidia_device" && -z "$amd_device" ]] &&
+    { [[ "$accelerator" == gpu ]] || [[ "$scope" == queries && "$query_accelerator" == gpu ]]; }; then
+    if [[ -n "$gpu_list" && "$gpu_list" != GPU-* ]]; then
+        printf '%s\n' "$gpu_list" >&2
+    fi
     printf 'El modo gpu requiere una GPU NVIDIA o AMD compatible y visible desde Docker.\n' >&2
     exit 1
 fi
 
-build=(media)
-if [[ "$scope" != models ]]; then
-    build+=(api)
-fi
 export MAR_BGE_M3_IMAGE="$registry:$cpu_tag"
 export MAR_BGE_M3_CPU_IMAGE="$registry:$cpu_tag"
-"${compose[@]}" build "${build[@]}"
-"${compose[@]}" up -d --wait --wait-timeout "$timeout" media
+if [[ "$scope" != models ]]; then
+    "${compose[@]}" build api
+fi
 
 selected_compose=()
 embedding_on_gpu=false
@@ -177,6 +177,38 @@ if (( ${#selected_compose[@]} == 0 )); then
     selected_compose=("${compose[@]}")
     printf 'BGE-M3: arrancando en CPU con %s.\n' "$MAR_BGE_M3_IMAGE"
     "${selected_compose[@]}" up -d --wait --wait-timeout "$timeout" embeddings
+fi
+
+start_gpu_media() {
+    local overlay=$1 description=$2
+    local trial=("${selected_compose[@]}" -f "$overlay")
+    printf 'Whisper: probando %s.\n' "$description"
+    if "${trial[@]}" build media &&
+        "${trial[@]}" up -d --no-build --wait --wait-timeout "$timeout" media; then
+        selected_compose=("${trial[@]}")
+        return 0
+    fi
+    printf 'Whisper no arrancó con %s.\n' "$description" >&2
+    return 1
+}
+
+media_on_gpu=false
+if [[ "$accelerator" != cpu ]]; then
+    if [[ -n "$nvidia_device" ]] && start_gpu_media compose.media.gpu.yaml "NVIDIA $nvidia_device"; then
+        media_on_gpu=true
+    elif [[ -n "$amd_device" ]] && start_gpu_media compose.media.amd.yaml "AMD ROCm ($amd_target)"; then
+        media_on_gpu=true
+    fi
+fi
+
+if ! "$media_on_gpu"; then
+    if [[ "$accelerator" == gpu ]]; then
+        printf 'No se pudo arrancar Whisper en GPU.\n' >&2
+        exit 1
+    fi
+    printf 'Whisper: arrancando en CPU.\n'
+    "${selected_compose[@]}" build media
+    "${selected_compose[@]}" up -d --no-build --wait --wait-timeout "$timeout" media
 fi
 
 if [[ "$scope" == queries ]]; then

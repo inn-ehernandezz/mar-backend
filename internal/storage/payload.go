@@ -14,8 +14,8 @@ const (
 	FieldDerivedBlobPath  = "derived_blob_path"
 	FieldPageNumber       = "page_number"
 	FieldSection          = "section"
-	FieldTimestampStart   = "timestamp_start"
-	FieldTimestampEnd     = "timestamp_end"
+	FieldTimestampStart   = "timestamp_start" // Milisegundos desde el comienzo del original.
+	FieldTimestampEnd     = "timestamp_end"   // Milisegundos desde el comienzo del original.
 	FieldModelName        = "model_name"
 	FieldModelVersion     = "model_version"
 	FieldIndexVersion     = "index_version"

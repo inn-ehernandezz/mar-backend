@@ -15,7 +15,8 @@ import (
 	"mar-backend/internal/storage"
 )
 
-const extractionVersion = "document-v1"
+const documentVersion = "document-v1"
+const transcriptVersion = "transcript-v1"
 const batchSize = 8
 const maxFragments = 3000
 const checkpointLimit = 24 << 20
@@ -27,6 +28,8 @@ type Fragment struct {
 	Section string `json:"section,omitempty"`
 	Sheet   string `json:"sheet,omitempty"`
 	Cells   string `json:"cells,omitempty"`
+	StartMS *int64 `json:"start_ms,omitempty"`
+	EndMS   *int64 `json:"end_ms,omitempty"`
 }
 
 type Failure struct {
@@ -50,7 +53,21 @@ type Pipeline struct {
 	ModelRevision    string
 }
 
-func (p *Pipeline) IndexVersion() string { return extractionVersion + ":" + p.ModelRevision }
+func (p *Pipeline) indexVersion(extractionVersion string) string {
+	return extractionVersion + ":" + p.ModelRevision
+}
+
+// MediaPipeline returns the pipeline for an audio or video type accepted for transcription.
+func MediaPipeline(contentType string) string {
+	switch contentType {
+	case "application/ogg", "audio/aiff", "audio/flac", "audio/mpeg", "audio/mp4", "audio/ogg",
+		"audio/wav", "audio/wave", "audio/webm", "audio/x-wav":
+		return "audio"
+	case "video/avi", "video/mp4", "video/quicktime", "video/webm", "video/x-matroska":
+		return "video"
+	}
+	return ""
+}
 
 func Supported(contentType string) bool {
 	switch strings.ToLower(strings.TrimSpace(strings.SplitN(contentType, ";", 2)[0])) {
@@ -66,9 +83,15 @@ func Supported(contentType string) bool {
 // Run checkpoints extraction and each embedding batch before moving to the
 // next dependency. Acknowledged and ambiguous Qdrant writes are safe to repeat.
 func (p *Pipeline) Run(ctx context.Context, resource storage.Resource, stage func(string, int32) error) error {
-	root := strings.TrimSuffix(resource.BlobPath, "/original") + "/" + extractionVersion + "/" + resource.ContentHash
+	media := MediaPipeline(resource.ContentType) != ""
+	extractionVersion, extractionStage := documentVersion, "extracting"
+	if media {
+		extractionVersion, extractionStage = transcriptVersion, "transcribing"
+	}
+	indexVersion := p.indexVersion(extractionVersion)
+	root := checkpointRoot(resource, extractionVersion)
 	path := root + "/fragments.json"
-	if err := stage("extracting", 10); err != nil {
+	if err := stage(extractionStage, 10); err != nil {
 		return err
 	}
 	var fragments []Fragment
@@ -90,21 +113,31 @@ func (p *Pipeline) Run(ctx context.Context, resource storage.Resource, stage fun
 				switch remote.Code {
 				case "no_extractable_text", "document_integrity_error", "document_too_large",
 					"too_many_fragments", "too_many_cells", "invalid_document_format",
-					"office_archive_too_large", "invalid_office_document", "document_conversion_failed":
+					"office_archive_too_large", "invalid_office_document", "document_conversion_failed",
+					"no_audio_track", "no_speech_detected", "invalid_media_format", "media_duration_exceeded",
+					"media_integrity_error", "media_too_large", "truncated_media":
 					code = remote.Code
+				default:
+					if media {
+						code = "media_rejected"
+					}
 				}
 				return &Failure{code, true, err}
 			}
 			return failed("extraction_unavailable", err)
 		}
-		if err := validateFragments(fragments); err != nil {
-			return &Failure{"invalid_document_fragments", true, err}
+		if err := validateFragments(fragments, media); err != nil {
+			code := "invalid_document_fragments"
+			if media {
+				code = "invalid_transcript_fragments"
+			}
+			return &Failure{code, true, err}
 		}
 		if err := writeCheckpoint(ctx, p.Objects, p.DerivedContainer, path, fragments, &fragments); err != nil {
 			return failed("extraction_checkpoint", err)
 		}
 	}
-	if err := validateFragments(fragments); err != nil {
+	if err := validateFragments(fragments, media); err != nil {
 		return failed("extraction_checkpoint", err)
 	}
 
@@ -151,7 +184,7 @@ func (p *Pipeline) Run(ctx context.Context, resource storage.Resource, stage fun
 		}
 		points := make([]storage.VectorPoint, len(batch))
 		for i, fragment := range batch {
-			id := storage.DeterministicPointID("document", resource.TenantID, resource.ResourceID, p.IndexVersion(), strconv.Itoa(start+i))
+			id := storage.DeterministicPointID("document", resource.TenantID, resource.ResourceID, indexVersion, strconv.Itoa(start+i))
 			pages := make([]any, len(fragment.Pages))
 			for i, page := range fragment.Pages {
 				pages[i] = page
@@ -162,10 +195,14 @@ func (p *Pipeline) Run(ctx context.Context, resource storage.Resource, stage fun
 					storage.FieldFragmentID: id, storage.FieldContentType: resource.ContentType,
 					storage.FieldOriginalBlobPath: resource.BlobPath, storage.FieldDerivedBlobPath: path,
 					storage.FieldModelName: modelName, storage.FieldModelVersion: p.ModelRevision,
-					storage.FieldSchemaVersion: storage.PayloadSchemaVersion, storage.FieldIndexVersion: p.IndexVersion(),
+					storage.FieldSchemaVersion: storage.PayloadSchemaVersion, storage.FieldIndexVersion: indexVersion,
 					"text": fragment.Text, storage.FieldPageNumber: fragment.Page, "pages": pages,
 					storage.FieldSection: fragment.Section, "sheet": fragment.Sheet, "cells": fragment.Cells,
 				}}
+			if media {
+				points[i].Payload[storage.FieldTimestampStart] = *fragment.StartMS
+				points[i].Payload[storage.FieldTimestampEnd] = *fragment.EndMS
+			}
 		}
 		if err := p.Vectors.Upsert(ctx, p.Collection, points); err != nil {
 			return failed("index_unavailable", err)
@@ -175,22 +212,22 @@ func (p *Pipeline) Run(ctx context.Context, resource storage.Resource, stage fun
 	if err := stage("publishing", 95); err != nil {
 		return err
 	}
-	return p.publish(ctx, resource)
+	return p.publish(ctx, resource, indexVersion)
 }
 
-func (p *Pipeline) publish(ctx context.Context, resource storage.Resource) error {
+func (p *Pipeline) publish(ctx context.Context, resource storage.Resource, indexVersion string) error {
 	for range 5 {
 		current, err := p.Resources.Get(ctx, resource.TenantID, resource.ResourceID)
 		if err != nil {
 			return failed("publish_resource", err)
 		}
-		if current.Status == storage.ResourceProcessed && current.IndexVersion == p.IndexVersion() {
-			return nil
-		}
 		if current.ContentHash != resource.ContentHash {
 			return &Failure{"resource_changed", true, errors.New("el original del recurso cambió")}
 		}
-		current.Status, current.IndexVersion = storage.ResourceProcessed, p.IndexVersion()
+		if current.Status == storage.ResourceProcessed && current.IndexVersion == indexVersion {
+			return nil
+		}
+		current.Status, current.IndexVersion = storage.ResourceProcessed, indexVersion
 		_, err = p.Resources.Update(ctx, current, current.ETag)
 		if !errors.Is(err, storage.ErrConflict) {
 			if err != nil {
@@ -202,9 +239,13 @@ func (p *Pipeline) publish(ctx context.Context, resource storage.Resource) error
 	return failed("publish_conflict", storage.ErrConflict)
 }
 
+func checkpointRoot(resource storage.Resource, version string) string {
+	return strings.TrimSuffix(resource.BlobPath, "/original") + "/" + version + "/" + resource.ContentHash
+}
+
 func failed(code string, err error) *Failure { return &Failure{Code: code, Err: err} }
 
-func validateFragments(fragments []Fragment) error {
+func validateFragments(fragments []Fragment, media bool) error {
 	if len(fragments) == 0 || len(fragments) > maxFragments {
 		return errors.New("documento sin texto o con demasiados fragmentos")
 	}
@@ -212,6 +253,11 @@ func validateFragments(fragments []Fragment) error {
 		if strings.TrimSpace(fragment.Text) == "" || len(fragment.Text) > 4800 || len(fragment.Section) > 2048 ||
 			len(fragment.Sheet) > 256 || len(fragment.Cells) > 128 || fragment.Page < 0 || len(fragment.Pages) > 200 {
 			return errors.New("fragmento fuera de límites")
+		}
+		if media {
+			if fragment.StartMS == nil || fragment.EndMS == nil || *fragment.StartMS < 0 || *fragment.EndMS <= *fragment.StartMS {
+				return errors.New("intervalo de transcripción inválido")
+			}
 		}
 		for _, page := range fragment.Pages {
 			if page < 1 || page > 200 {

@@ -86,6 +86,80 @@ func TestCancelledBeforePublishingRemainsInvisible(t *testing.T) {
 	}
 }
 
+func TestTranscriptRetainsZeroOffsetOnRetry(t *testing.T) {
+	ctx := t.Context()
+	resource := storage.Resource{
+		TenantID: "demo", ResourceID: "recording", FileName: "recording.mp4",
+		BlobPath: "recording/original", ContentHash: "hash",
+		ContentType: "video/mp4", Status: storage.ResourceStored,
+	}
+	start, end, continuationEnd := int64(0), int64(1375), int64(2750)
+	silenceEnd, laterEnd := int64(8000), int64(9000)
+	extractCalls := 0
+	extract := extractorFunc(func(context.Context, storage.Resource, io.Reader) ([]Fragment, error) {
+		extractCalls++
+		return []Fragment{
+			{Text: "first words", StartMS: &start, EndMS: &end},
+			{Text: "finish the thought", StartMS: &end, EndMS: &continuationEnd},
+			{Text: "later words", StartMS: &silenceEnd, EndMS: &laterEnd},
+		}, nil
+	})
+	index := &testIndex{points: make(map[string]storage.VectorPoint), failPut: true}
+	pipeline := &Pipeline{
+		Objects:   &testObjects{blobs: map[string][]byte{"raw/" + resource.BlobPath: []byte("original")}},
+		Resources: &testResources{resource: resource}, Vectors: index, Extract: extract, Embed: &testEmbedder{},
+		RawContainer: "raw", DerivedContainer: "derived", Collection: "test", ModelRevision: "test-revision",
+	}
+	stage := func(string, int32) error { return nil }
+	assertFailure(t, pipeline.Run(ctx, resource, stage), "index_unavailable")
+	index.failPut = false
+	for range 2 {
+		if err := pipeline.Run(ctx, resource, stage); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hits, err := pipeline.Search(ctx, resource.TenantID, "words", resource.ResourceID, 10)
+	if err != nil || len(hits) != 3 || len(index.points) != 3 || extractCalls != 1 {
+		t.Fatalf("resume must reuse the transcript without duplicating search hits: hits=%v extract=%d err=%v", hits, extractCalls, err)
+	}
+	for _, hit := range hits {
+		if hit.Text == "first words" && (*hit.StartMS != start || *hit.EndMS != end) {
+			t.Fatalf("search changed the indexed fragment interval: %+v", hit)
+		}
+	}
+
+	contextual := ContextSearch{Pipeline: pipeline}
+	hits, err = contextual.Search(ctx, resource.TenantID, "words", resource.ResourceID, 10)
+	if err != nil || len(hits) != 3 {
+		t.Fatalf("transcript context: %v, %v", hits, err)
+	}
+	combined := 0
+	for _, hit := range hits {
+		switch hit.Text {
+		case "first words finish the thought":
+			combined++
+			if *hit.StartMS != start || *hit.EndMS != continuationEnd {
+				t.Fatalf("context lost the original interval: %+v", hit)
+			}
+		case "later words":
+			if *hit.StartMS != silenceEnd || *hit.EndMS != laterEnd {
+				t.Fatalf("context crossed a silence: %+v", hit)
+			}
+		default:
+			t.Fatalf("unexpected contextual hit: %+v", hit)
+		}
+	}
+	if combined != 2 {
+		t.Fatalf("expected context for both neighboring fragments, found %d", combined)
+	}
+}
+
+type extractorFunc func(context.Context, storage.Resource, io.Reader) ([]Fragment, error)
+
+func (f extractorFunc) Extract(ctx context.Context, resource storage.Resource, body io.Reader) ([]Fragment, error) {
+	return f(ctx, resource, body)
+}
+
 func assertFailure(t *testing.T, err error, code string) {
 	t.Helper()
 	var failure *Failure
@@ -185,7 +259,11 @@ func (q *testIndex) Search(_ context.Context, _ string, query storage.SearchQuer
 		for _, match := range query.Filter.Must {
 			matches = matches && point.Payload[match.Field] == match.Value
 		}
-		if matches {
+		shouldMatch := len(query.Filter.Should) == 0
+		for _, match := range query.Filter.Should {
+			shouldMatch = shouldMatch || point.Payload[match.Field] == match.Value
+		}
+		if matches && shouldMatch {
 			out = append(out, storage.ScoredPoint{ID: point.ID, Payload: point.Payload, Score: 1})
 		}
 	}

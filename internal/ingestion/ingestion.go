@@ -17,8 +17,9 @@ import (
 
 const jobType = "ingestion"
 const documentJobType = "document_indexing"
+const transcriptJobType = "transcript_indexing"
 
-var ErrUnsupportedDocument = errors.New("formato documental no admitido")
+var ErrUnsupportedIndexType = errors.New("formato no admitido para indexado")
 
 type Service struct {
 	Objects          storage.ObjectStore
@@ -93,8 +94,10 @@ func (s *Service) Submit(ctx context.Context, upload Upload) (storage.Job, error
 	}
 
 	kind := jobType
-	if s.DocumentsEnabled && documents.Supported(resource.ContentType) {
-		kind = documentJobType
+	if s.DocumentsEnabled {
+		if indexType := indexingJobType(resource.ContentType); indexType != "" {
+			kind = indexType
+		}
 	}
 	return s.queueResource(ctx, resource, jobID, upload.RequestID, kind)
 }
@@ -105,20 +108,38 @@ func (s *Service) Index(ctx context.Context, tenant, resourceID, key, requestID 
 	if err != nil {
 		return storage.Job{}, err
 	}
-	if !documents.Supported(resource.ContentType) {
-		return storage.Job{}, ErrUnsupportedDocument
+	kind := indexingJobType(resource.ContentType)
+	if kind == "" {
+		return storage.Job{}, ErrUnsupportedIndexType
 	}
 	if resource.Status != storage.ResourceStored && resource.Status != storage.ResourceProcessed {
 		return storage.Job{}, storage.ErrConflict
 	}
-	jobID := storage.DeterministicPointID("mar-document", tenant, resourceID, key)
-	return s.queueResource(ctx, resource, jobID, requestID, documentJobType)
+	namespace := "mar-document"
+	if kind == transcriptJobType {
+		namespace = "mar-transcript"
+	}
+	jobID := storage.DeterministicPointID(namespace, tenant, resourceID, key)
+	return s.queueResource(ctx, resource, jobID, requestID, kind)
+}
+
+func indexingJobType(contentType string) string {
+	if documents.MediaPipeline(contentType) != "" {
+		return transcriptJobType
+	}
+	if documents.Supported(contentType) {
+		return documentJobType
+	}
+	return ""
 }
 
 func (s *Service) queueResource(ctx context.Context, resource storage.Resource, jobID, requestID, kind string) (storage.Job, error) {
 	job := storage.Job{
 		TenantID: resource.TenantID, JobID: jobID, ResourceID: resource.ResourceID, JobType: kind,
 		Status: storage.JobQueued, Stage: "queued", RequestID: requestID,
+	}
+	if kind == transcriptJobType {
+		job.Pipeline = documents.MediaPipeline(resource.ContentType)
 	}
 	job, err := s.enqueue(ctx, job, 1, time.Now(), "")
 	if errors.Is(err, storage.ErrConflict) {

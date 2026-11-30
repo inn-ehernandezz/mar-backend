@@ -82,6 +82,8 @@ type FieldMatch struct {
 type Filter struct {
 	// Must exige que todas las condiciones se cumplan.
 	Must []FieldMatch
+	// Should exige que al menos una condición se cumpla cuando hay condiciones.
+	Should []FieldMatch
 	// MustNot exige que ninguna condición se cumpla.
 	MustNot []FieldMatch
 }

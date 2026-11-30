@@ -629,6 +629,9 @@ func toFilter(f storage.Filter) *qdr.Filter {
 	for _, m := range f.Must {
 		filter.Must = append(filter.Must, qdr.NewMatchKeyword(m.Field, m.Value))
 	}
+	for _, m := range f.Should {
+		filter.Should = append(filter.Should, qdr.NewMatchKeyword(m.Field, m.Value))
+	}
 	for _, m := range f.MustNot {
 		filter.MustNot = append(filter.MustNot, qdr.NewMatchKeyword(m.Field, m.Value))
 	}

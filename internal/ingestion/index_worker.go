@@ -10,19 +10,28 @@ import (
 	"mar-backend/internal/storage"
 )
 
-const documentLease = 60 * time.Second
-const documentDeadline = 20 * time.Minute
+const indexLease = 60 * time.Second
+const indexDeadline = 20 * time.Minute
 
-func supportedJob(kind string) bool { return kind == jobType || kind == documentJobType }
+func supportedJob(kind string) bool {
+	return kind == jobType || kind == documentJobType || kind == transcriptJobType
+}
 
-func (s *Service) processDocument(ctx context.Context, job storage.Job, attempt int32) (string, error) {
+func (s *Service) processIndex(ctx context.Context, job storage.Job, attempt int32) (string, error) {
 	if s.Documents == nil {
-		return "", errors.New("worker sin procesamiento documental habilitado")
+		return "", errors.New("worker sin procesamiento de texto habilitado")
+	}
+	kind, failureMessage := "document", "No se pudo completar el procesamiento documental"
+	job.Stage = "extracting"
+	if job.JobType == transcriptJobType {
+		kind, failureMessage = "transcript", "No se pudo completar la transcripción"
+		job.Stage = "transcribing"
+	} else {
+		job.Pipeline = "document"
 	}
 	now := time.Now().UTC()
-	lease := now.Add(documentLease)
+	lease := now.Add(indexLease)
 	job.Status, job.Attempts, job.LeaseUntil = storage.JobProcessing, attempt, &lease
-	job.Pipeline, job.Stage = "document", "extracting"
 	if job.StartedAt == nil {
 		job.StartedAt = &now
 	}
@@ -34,9 +43,9 @@ func (s *Service) processDocument(ctx context.Context, job storage.Job, attempt 
 		return "", nil
 	}
 
-	workCtx, cancel := context.WithTimeout(ctx, documentDeadline)
+	workCtx, cancel := context.WithTimeout(ctx, indexDeadline)
 	defer cancel()
-	state := &documentAttempt{service: s, job: saved}
+	state := &indexAttempt{service: s, job: saved}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -79,36 +88,36 @@ func (s *Service) processDocument(ctx context.Context, job storage.Job, attempt 
 	job = current
 
 	if runErr == nil {
-		finish(&job, storage.JobCompleted, "document_indexed")
+		finish(&job, storage.JobCompleted, kind+"_indexed")
 		job.Progress, job.ErrorCode, job.ErrorMessage, job.ErrorStage = 100, "", "", ""
 		_, err = s.Jobs.Update(ctx, job, job.ETag)
 		return "", err
 	}
-	code, permanent := "document_processing_failed", false
+	code, permanent := kind+"_processing_failed", false
 	var failure *documents.Failure
 	if errors.As(runErr, &failure) {
 		code, permanent = failure.Code, failure.Permanent
 	}
 	if timedOut {
-		code = "document_timeout"
+		code = kind + "_timeout"
 	}
 	if !permanent && attempt < maxAttempts {
 		return "", s.retry(ctx, job, code)
 	}
 	job.ErrorStage = job.Stage
 	finish(&job, storage.JobFailed, "failed")
-	job.ErrorCode, job.ErrorMessage = code, "No se pudo completar el procesamiento documental"
+	job.ErrorCode, job.ErrorMessage = code, failureMessage
 	_, err = s.Jobs.Update(ctx, job, job.ETag)
 	return code, err
 }
 
-type documentAttempt struct {
+type indexAttempt struct {
 	mu      sync.Mutex
 	service *Service
 	job     storage.Job
 }
 
-func (a *documentAttempt) update(ctx context.Context, stage string, progress int32) error {
+func (a *indexAttempt) update(ctx context.Context, stage string, progress int32) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if ctx.Err() != nil {
@@ -118,7 +127,7 @@ func (a *documentAttempt) update(ctx context.Context, stage string, progress int
 	if stage == next.Stage && progress <= next.Progress {
 		return nil
 	}
-	lease := time.Now().UTC().Add(documentLease)
+	lease := time.Now().UTC().Add(indexLease)
 	next.LeaseUntil = &lease
 	if stage != "" {
 		next.Stage, next.Progress = stage, max(next.Progress, progress)

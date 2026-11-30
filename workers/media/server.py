@@ -1,4 +1,4 @@
-"""Private HTTP adapter for the document extraction worker."""
+"""Private HTTP adapter for document extraction and transcription."""
 
 import csv
 import hashlib
@@ -13,9 +13,11 @@ from threading import BoundedSemaphore
 from zipfile import BadZipFile
 
 from documents import FORMATS, Rejected, extract
+from transcription import prepare_transcription, transcribe
 
 MAX_BYTES = int(os.getenv("MAR_MEDIA_MAX_BYTES", str(100 << 20)))
 SLOTS = BoundedSemaphore(int(os.getenv("MAR_MEDIA_MAX_CONCURRENT", "1")))
+TRANSCRIPTION_SLOT = BoundedSemaphore(1)
 LOGGER = logging.getLogger("mar-media")
 
 
@@ -31,27 +33,34 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404, {"code": "not_found"})
 
     def do_POST(self):
-        if self.path != "/extract":
+        if self.path not in {"/extract", "/transcribe"}:
             self.reply(404, {"code": "not_found"})
             return
-        suffix = FORMATS.get(self.headers.get_content_type())
+        media = self.path == "/transcribe"
+        content_type = self.headers.get_content_type()
+        suffix = FORMATS.get(content_type)
+        valid_type = content_type.startswith(("audio/", "video/")) or content_type == "application/ogg"
+        if not media:
+            valid_type = bool(suffix)
         digest = self.headers.get("X-Content-SHA256", "")
         length = self.headers.get("Content-Length", "")
-        if not suffix or not re.fullmatch("[a-f0-9]{64}", digest) or not re.fullmatch(r"[0-9]{1,12}", length):
-            self.reply(422, {"code": "invalid_document_request"})
+        kind = "media" if media else "document"
+        if not valid_type or not re.fullmatch("[a-f0-9]{64}", digest) or not re.fullmatch(r"[0-9]{1,12}", length):
+            self.reply(422, {"code": f"invalid_{kind}_request"})
             return
         size = int(length)
         if size > MAX_BYTES:
-            self.reply(413, {"code": "document_too_large"})
+            self.reply(413, {"code": f"{kind}_too_large"})
             return
-        if not SLOTS.acquire(blocking=False):
+        slots = TRANSCRIPTION_SLOT if media else SLOTS
+        if not slots.acquire(blocking=False):
             self.reply(503, {"code": "extractor_busy"})
             return
         try:
-            with TemporaryDirectory(prefix="mar-document-") as tmp:
-                path = Path(tmp) / ("document" + suffix)
-                self.receive(path, size, digest)
-                result = extract(path)
+            with TemporaryDirectory(prefix=f"mar-{kind}-") as tmp:
+                path = Path(tmp) / ("source" if media else "document" + suffix)
+                self.receive(path, size, digest, kind)
+                result = transcribe(path, Path(tmp) / "audio.wav") if media else extract(path)
             self.reply(200, {"fragments": result})
         except (BrokenPipeError, ConnectionResetError):
             LOGGER.info("El cliente cerró la conexión")
@@ -63,20 +72,20 @@ class Handler(BaseHTTPRequestHandler):
             LOGGER.exception("Fallo interno de extracción")
             self.reply(503, {"code": "extractor_unavailable"})
         finally:
-            SLOTS.release()
+            slots.release()
 
-    def receive(self, path, remaining, expected):
+    def receive(self, path, remaining, expected, kind):
         digest = hashlib.sha256()
         with path.open("wb") as output:
             while remaining:
                 data = self.rfile.read(min(remaining, 64 << 10))
                 if not data:
-                    raise Rejected("truncated_document")
+                    raise Rejected(f"truncated_{kind}")
                 digest.update(data)
                 output.write(data)
                 remaining -= len(data)
         if digest.hexdigest() != expected:
-            raise Rejected("document_integrity_error")
+            raise Rejected(f"{kind}_integrity_error")
 
     def reply(self, status, data):
         encoded = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
@@ -92,5 +101,6 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
+    LOGGER.info("Whisper: %s", prepare_transcription())
     with ThreadingHTTPServer(("0.0.0.0", 8090), Handler) as server:
         server.serve_forever()

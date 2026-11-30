@@ -2,7 +2,6 @@ package documents
 
 import (
 	"net/http"
-	"time"
 
 	"mar-backend/internal/platform/config"
 	"mar-backend/internal/platform/inference"
@@ -21,7 +20,7 @@ func FromConfig(cfg config.Config, objects storage.ObjectStore, resources storag
 		RawContainer: cfg.Blob.ContainerRaw, DerivedContainer: cfg.Blob.ContainerDerived,
 		Collection: cfg.Qdrant.TextCollection, ModelRevision: cfg.Documents.ModelRevision,
 		Extract: HTTPExtractor{
-			URL: cfg.Documents.ExtractorURL, Client: &http.Client{Timeout: 5 * time.Minute},
+			URL: cfg.Documents.ExtractorURL, Client: &http.Client{},
 			MaxResponseBytes: checkpointLimit,
 		},
 		Embed: HTTPEmbedder{

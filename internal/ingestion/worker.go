@@ -55,8 +55,8 @@ func (s *Service) Process(ctx context.Context, event Event) (reason string, err 
 		return "unexpected_attempt", nil
 	}
 
-	if job.JobType == documentJobType {
-		return s.processDocument(ctx, job, event.Attempt)
+	if job.JobType == documentJobType || job.JobType == transcriptJobType {
+		return s.processIndex(ctx, job, event.Attempt)
 	}
 
 	now := time.Now().UTC()

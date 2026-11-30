@@ -11,7 +11,7 @@ context-aware responses through a scalable and modular architecture.
 
 ## Development Status
 
-**Last updated:** November 27, 2026
+**Last updated:** November 30, 2026
 
 | Phase | Description | Status |
 |:---:|---|---|
@@ -20,7 +20,7 @@ context-aware responses through a scalable and modular architecture.
 | 3 | Data Ingestion and Asynchronous Processing | ✅ Completed |
 | 4 | Document Processing and AI | ✅ Completed |
 | 5 | Agentic RAG for documents | ✅ Completed |
-| 6 | Multimodal Processing | ⏳ Pending |
+| 6 | Multimodal Processing | 🚧 In progress (audio and video transcription) |
 | 7 | Evolution Towards Microservices | ⏳ Pending |
 
 The document workflow runs from asynchronous upload and indexing to semantic
@@ -46,11 +46,10 @@ emulators, so it needs no Azure account or subscription.
 - Bash and GNU Make for the `make` commands. Install `curl` and `jq` to run
   the API examples. Go and Python are only needed on the host for the
   host-development and test commands below.
-- Use a Linux x86-64 Docker engine for the full stack. The default vLLM CPU
-  image targets x86-64 and the Service Bus emulator uses SQL Server. Even
-  with GPU acceleration, the query stack starts CPU model servers as a
-  fallback, so allocate memory for them as well. [vLLM CPU requirements](https://docs.vllm.ai/en/v0.17.1/getting_started/installation/cpu/) ·
-  [SQL Server Docker requirements](https://learn.microsoft.com/en-us/sql/linux/quickstart-install-connect-docker?view=sql-server-ver17)
+- Use a Linux x86-64 Docker engine for the full stack and make a compatible
+  NVIDIA or AMD GPU available to Docker. The GPU needs sufficient VRAM for
+  BGE-M3, Whisper, Qwen3 and the reranker. The Service Bus emulator uses SQL
+  Server. [SQL Server Docker requirements](https://learn.microsoft.com/en-us/sql/linux/quickstart-install-connect-docker?view=sql-server-ver17)
 - Allow network access for the first run to download container images, build
   dependencies and Hugging Face model weights. Leave room in Docker storage
   for the images and model caches. The first build and startup can take
@@ -88,8 +87,9 @@ to check the Service Bus emulator. The emulator can return `503` while its
 SQL Server initializes. The command retries during that window. See the
 [host ports](#host-ports) below if Docker reports an address already in use.
 
-`make up-queries` selects a compatible GPU automatically when available. To
-use CPU for every model, run `MAR_DOCUMENT_ACCELERATOR=cpu MAR_RAG_ACCELERATOR=cpu make up-queries`.
+`make up-queries` requires GPU startup for BGE-M3, Whisper, Qwen3 and the
+reranker. To use CPU for every model in development, run
+`MAR_DOCUMENT_ACCELERATOR=cpu MAR_RAG_ACCELERATOR=cpu make up-queries`.
 For a slow first model download, increase the per-service wait, for example
 with `MAR_DOCUMENT_START_TIMEOUT=1200 make up-queries`.
 
@@ -284,9 +284,9 @@ downloads the BGE-M3 weights and the first PDF warms up the Docling models.
 Model caches use Docker volumes. Docling and Tesseract run on CPU. At
 startup MAR checks which GPUs Docker can access. It tries NVIDIA with
 Text Embeddings Inference (TEI), then AMD with Infinity and PyTorch ROCm.
-If neither GPU starts a healthy model server, automatic mode starts TEI
-on CPU. All three options use the same BGE-M3 revision, CLS pooling and
-1024-dimensional dense vectors.
+GPU startup is required by default. Set `MAR_DOCUMENT_ACCELERATOR=auto` to
+allow a CPU fallback. All engines use the same BGE-M3 revision, CLS pooling
+and 1024-dimensional dense vectors.
 
 NVIDIA requires the NVIDIA driver and NVIDIA Container Toolkit. AMD uses
 Linux x86-64 with `amdgpu`, compatible ROCm hardware and access to
@@ -383,10 +383,10 @@ Azurite and the Service Bus emulator.
 
 | Command | What starts or changes |
 |---|---|
-| `make up-documents` | Starts the API, Go worker, Qdrant, Azurite, Service Bus, Docling and BGE-M3. Tries NVIDIA, then AMD, then CPU as available. |
-| `make up-document-models` | Starts Docling and BGE-M3 only. Uses the same automatic accelerator selection. |
-| `MAR_DOCUMENT_ACCELERATOR=cpu make up-documents` | Starts the full stack with BGE-M3 on CPU. |
-| `MAR_DOCUMENT_ACCELERATOR=gpu make up-documents` | Requires BGE-M3 to start on a supported NVIDIA or AMD GPU. Reports an error if neither works. |
+| `make up-documents` | Starts the API, Go worker, Qdrant, Azurite, Service Bus and Docling. Requires GPU startup for BGE-M3 and Whisper. |
+| `make up-document-models` | Starts the media service and BGE-M3 with the same GPU requirement. |
+| `MAR_DOCUMENT_ACCELERATOR=cpu make up-documents` | Starts the full stack with BGE-M3 and Whisper on CPU. |
+| `MAR_DOCUMENT_ACCELERATOR=auto make up-documents` | Tries NVIDIA and AMD, and allows a CPU fallback. |
 | `make documents-ps` | Shows the running containers, the inference image and each reported health status. |
 | `make documents-logs` | Follows the API, Go worker, extractor and model logs. |
 | `make stop-documents` | Stops the stack and keeps the containers and their data. |
@@ -536,18 +536,18 @@ quotations answer the exact question before asking Qwen3 to write a response.
 Follow the [quick start](#quick-start-for-document-queries) to configure the
 emulator and run an upload through the full query stack.
 
-`make up-queries` starts Qwen3-1.7B and BGE Reranker v2 M3 using vLLM. It
-prefers a compatible NVIDIA or AMD GPU with enough available memory and keeps
-CPU servers ready as a fallback. Set `MAR_RAG_ACCELERATOR=cpu` to run Qwen3
-and the reranker on CPU, or `MAR_RAG_ACCELERATOR=gpu` to require both to start
-on GPU. BGE-M3 uses the accelerator chosen by the phase 4 startup script.
+`make up-queries` starts Qwen3-1.7B and BGE Reranker v2 M3 using vLLM on a
+compatible NVIDIA or AMD GPU. The API connects directly to the GPU model
+servers by default. Set `MAR_RAG_ACCELERATOR=cpu` for CPU or
+`MAR_RAG_ACCELERATOR=auto` to enable CPU fallback for queries. If unset, it
+inherits `MAR_DOCUMENT_ACCELERATOR`, which defaults to `gpu`.
 The first startup downloads model weights. The model servers are reachable
 only on the Compose network.
 
 The response includes `status`, `answer` and `sources`. Ask for a detail that
 is absent from the document to check the `insufficient_evidence` response
 with an empty source list. Omit `resource_id` to query across the tenant's
-indexed documents.
+indexed documents and transcripts.
 
 Run `make queries-ps` to see model health and `make documents-logs` to see
 API, worker, extractor and BGE-M3 logs. For the broker and the query models,
@@ -556,7 +556,7 @@ run the following command in the same Docker context as startup.
 ```bash
 docker compose -f compose.yaml -f compose.documents.yaml -f compose.queries.yaml \
   -f compose.queries.gpu.yaml --profile app --profile messaging --profile documents \
-  --profile queries --profile query-gpu logs --tail=100 \
+  --profile query-backup --profile query-gpu logs --tail=100 \
   servicebus servicebus-db qwen3 reranker qwen3-gpu reranker-gpu
 ```
 
@@ -572,3 +572,51 @@ using `MAR_HTTP_REQUEST_TIMEOUT` and a longer `MAR_HTTP_WRITE_TIMEOUT`.
 The local Compose overlay uses 90 and 100 seconds respectively.
 
 Use `make stop-queries` to stop the full phase 5 stack and retain its data.
+
+## Phase 6 audio and video queries
+
+Start the stack with `make up-queries`. Upload an audio file on its own
+(for example WAV, MP3, M4A, FLAC or Ogg) or a video with speech (for example
+MP4, WebM or MOV) using the same resource endpoint as for documents. The
+worker decodes the first audio track with FFmpeg and runs multilingual
+Whisper Small on GPU by default. The NVIDIA image uses faster-whisper with
+CUDA. The AMD image uses Transformers with PyTorch ROCm. The media service
+logs the selected Whisper device. Pinned Whisper weights are downloaded into
+the persistent model cache at GPU startup or on the first CPU transcription
+when a CPU mode was selected explicitly.
+
+```bash
+BASE=http://localhost:8080
+TENANT=mar-demo
+FILE=./recording.wav  # An audio file or a video with a speech track
+submission=$(curl -fsS -H "X-Tenant-ID: $TENANT" -F "file=@$FILE" "$BASE/v1/resources")
+JOB_ID=$(jq -er .job_id <<<"$submission")
+RESOURCE_ID=$(jq -er .resource_id <<<"$submission")
+curl -fsS -H "X-Tenant-ID: $TENANT" "$BASE/v1/jobs/$JOB_ID" | jq .
+```
+
+Repeat the job request until the job is `COMPLETED` with stage
+`transcript_indexed`, then ask a question about the recording's speech.
+
+```bash
+question=$(jq -nc --arg id "$RESOURCE_ID" \
+  '{query:"¿Cuál es el plazo de entrega?",resource_id:$id}')
+curl -fsS -H "X-Tenant-ID: $TENANT" -H 'Content-Type: application/json' \
+  -d "$question" "$BASE/v1/queries" | jq .
+```
+
+Transcript hits from `/v1/search` and citations from `/v1/queries` identify
+the original `resource_id` and include `start_ms` and `end_ms`, measured
+from playback start. For example, `134000` to `151000` identifies
+`02:14–02:31` in the original recording.
+
+Queries can include neighboring transcript fragments when speech spans
+multiple segments. The citation interval covers the passages used, and MAR
+checks that the answer addresses the question and is supported by its sources.
+Previously indexed transcripts can use this context from their saved fragments.
+
+The default upload limit is 100 MiB for the multipart request. The audio
+timeline is limited to 30 minutes. A video without an audio track fails
+with `no_audio_track`, and a track with no detected speech fails with
+`no_speech_detected`. Previously uploaded media can be transcribed with
+`POST /v1/resources/{id}/index` using its existing resource ID.
