@@ -107,7 +107,7 @@ def converter():
         do_table_structure=True,
         document_timeout=240,
         enable_remote_services=False,
-        accelerator_options=AcceleratorOptions(device=AcceleratorDevice.CPU, num_threads=2),
+        accelerator_options=AcceleratorOptions(device=AcceleratorDevice(os.getenv("MAR_DOCLING_DEVICE", "cpu")), num_threads=2),
         ocr_options=TesseractCliOcrOptions(lang=os.getenv("MAR_OCR_LANGUAGES", "spa,eng").split(",")),
     )
     return DocumentConverter(format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)})

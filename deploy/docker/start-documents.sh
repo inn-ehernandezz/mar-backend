@@ -180,30 +180,32 @@ if (( ${#selected_compose[@]} == 0 )); then
 fi
 
 start_gpu_media() {
-    local overlay=$1 description=$2
-    local trial=("${selected_compose[@]}" -f "$overlay")
-    printf 'Whisper: probando %s.\n' "$description"
-    if "${trial[@]}" build media &&
+    local overlay=$1 vision_overlay=$2 description=$3
+    local trial=("${selected_compose[@]}" -f "$overlay" -f compose.vision.yaml -f "$vision_overlay")
+    printf 'Whisper y Qwen3-VL: probando %s.\n' "$description"
+    if "${trial[@]}" build media vision &&
+        "${trial[@]}" up -d --no-build --wait --wait-timeout "$timeout" vision &&
         "${trial[@]}" up -d --no-build --wait --wait-timeout "$timeout" media; then
         selected_compose=("${trial[@]}")
         return 0
     fi
-    printf 'Whisper no arrancó con %s.\n' "$description" >&2
+    "${trial[@]}" stop vision
+    printf 'El procesamiento multimedia no arrancó con %s.\n' "$description" >&2
     return 1
 }
 
 media_on_gpu=false
 if [[ "$accelerator" != cpu ]]; then
-    if [[ -n "$nvidia_device" ]] && start_gpu_media compose.media.gpu.yaml "NVIDIA $nvidia_device"; then
+    if [[ -n "$nvidia_device" ]] && start_gpu_media compose.media.gpu.yaml compose.vision.nvidia.yaml "NVIDIA $nvidia_device"; then
         media_on_gpu=true
-    elif [[ -n "$amd_device" ]] && start_gpu_media compose.media.amd.yaml "AMD ROCm ($amd_target)"; then
+    elif [[ -n "$amd_device" ]] && start_gpu_media compose.media.amd.yaml compose.vision.amd.yaml "AMD ROCm y Vulkan ($amd_target)"; then
         media_on_gpu=true
     fi
 fi
 
 if ! "$media_on_gpu"; then
     if [[ "$accelerator" == gpu ]]; then
-        printf 'No se pudo arrancar Whisper en GPU.\n' >&2
+        printf 'No se pudo arrancar Whisper y Qwen3-VL en GPU.\n' >&2
         exit 1
     fi
     printf 'Whisper: arrancando en CPU.\n'

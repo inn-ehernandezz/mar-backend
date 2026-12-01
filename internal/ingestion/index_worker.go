@@ -14,7 +14,11 @@ const indexLease = 60 * time.Second
 const indexDeadline = 20 * time.Minute
 
 func supportedJob(kind string) bool {
-	return kind == jobType || kind == documentJobType || kind == transcriptJobType
+	return kind == jobType || isIndexJob(kind)
+}
+
+func isIndexJob(kind string) bool {
+	return kind == documentJobType || kind == transcriptJobType || kind == imageJobType
 }
 
 func (s *Service) processIndex(ctx context.Context, job storage.Job, attempt int32) (string, error) {
@@ -26,6 +30,9 @@ func (s *Service) processIndex(ctx context.Context, job storage.Job, attempt int
 	if job.JobType == transcriptJobType {
 		kind, failureMessage = "transcript", "No se pudo completar la transcripción"
 		job.Stage = "transcribing"
+	} else if job.JobType == imageJobType {
+		kind, failureMessage = "image", "No se pudo completar el análisis de la imagen"
+		job.Stage = "analyzing_image"
 	} else {
 		job.Pipeline = "document"
 	}

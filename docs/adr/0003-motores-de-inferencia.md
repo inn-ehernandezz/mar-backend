@@ -40,6 +40,16 @@ Interfaces Go que aíslan el motor concreto: `Embedder`, `Transcriber`, `VisionM
 
 Los endpoints se configuran por **nombre lógico** (`MAR_MODEL_QWEN3_URL`), no por motor.
 
+## Despliegue local AMD
+
+Para los embeddings visuales, la pila local usa `google/siglip-base-patch16-224`
+con Transformers en CPU dentro del worker de medios. El modelo proyecta imágenes
+y consultas de texto a un espacio común de 768 dimensiones. La revisión de pesos
+queda fijada en el adaptador. Esta decisión cubre el requisito visual en el
+despliegue AMD y deja la integración NVIDIA NIM como opción de otro despliegue.
+La rama visual se combina por RRF con BGE-M3, que recupera también descripciones
+y OCR en las consultas multilingües.
+
 ## Consecuencias
 
 **Positivas**

@@ -1,0 +1,34 @@
+services:
+  api:
+    environment:
+      MAR_MODEL_QWEN3_VL_URL: http://vision:8000
+      MAR_QDRANT_VISUAL_COLLECTION: visual_embeddings_siglip
+      MAR_QDRANT_VISUAL_VECTOR_SIZE: "768"
+  worker:
+    environment:
+      MAR_MODEL_QWEN3_VL_URL: http://vision:8000
+      MAR_QDRANT_VISUAL_COLLECTION: visual_embeddings_siglip
+      MAR_QDRANT_VISUAL_VECTOR_SIZE: "768"
+  media:
+    environment:
+      MAR_VISUAL_EMBEDDINGS: "true"
+      MAR_MODEL_QWEN3_VL_URL: http://vision:8000
+  vision:
+    profiles: [documents]
+    build:
+      context: deploy/docker
+      dockerfile: vision.Dockerfile
+    image: mar-backend/vision-vulkan:dev
+    restart: unless-stopped
+    networks: [mar]
+    volumes:
+      - vision-models:/models
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "3", "http://127.0.0.1:8000/health"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 8m
+
+volumes:
+  vision-models:

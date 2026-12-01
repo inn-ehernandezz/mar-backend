@@ -11,18 +11,19 @@ import (
 )
 
 type Result struct {
-	ResourceID string  `json:"resource_id"`
-	FileName   string  `json:"file_name"`
-	FragmentID string  `json:"fragment_id"`
-	Text       string  `json:"text"`
-	Score      float32 `json:"score"`
-	Page       int     `json:"page,omitempty"`
-	Pages      []int   `json:"pages,omitempty"`
-	Section    string  `json:"section,omitempty"`
-	Sheet      string  `json:"sheet,omitempty"`
-	Cells      string  `json:"cells,omitempty"`
-	StartMS    *int64  `json:"start_ms,omitempty"`
-	EndMS      *int64  `json:"end_ms,omitempty"`
+	ResourceID  string  `json:"resource_id"`
+	FileName    string  `json:"file_name"`
+	FragmentID  string  `json:"fragment_id"`
+	Text        string  `json:"text"`
+	Score       float32 `json:"score"`
+	Page        int     `json:"page,omitempty"`
+	Pages       []int   `json:"pages,omitempty"`
+	Section     string  `json:"section,omitempty"`
+	Sheet       string  `json:"sheet,omitempty"`
+	Cells       string  `json:"cells,omitempty"`
+	StartMS     *int64  `json:"start_ms,omitempty"`
+	EndMS       *int64  `json:"end_ms,omitempty"`
+	ContentType string  `json:"content_type,omitempty"`
 }
 
 // ContextSearch expands transcript hits for answer generation.
@@ -37,7 +38,6 @@ func (p *Pipeline) Search(ctx context.Context, tenant, query, resourceID string,
 }
 
 func (p *Pipeline) search(ctx context.Context, tenant, query, resourceID string, limit int, withContext bool) ([]Result, error) {
-	transcripts := make(map[string]transcriptContext)
 	vectors, err := p.Embed.Embed(ctx, []string{query})
 	if err != nil {
 		return nil, failed("embedding_unavailable", err)
@@ -45,10 +45,34 @@ func (p *Pipeline) search(ctx context.Context, tenant, query, resourceID string,
 	if err = validateVectors(vectors, 1); err != nil {
 		return nil, failed("embedding_response_invalid", err)
 	}
+	written, err := p.searchCollection(ctx, tenant, resourceID, limit, withContext, p.Collection, vectors[0])
+	if err != nil || p.VisualCollection == "" {
+		return written, err
+	}
+	visualVector, err := p.embedVisualText(ctx, query)
+	if err != nil {
+		return nil, failed("visual_embedding_unavailable", err)
+	}
+	visual, err := p.searchCollection(ctx, tenant, resourceID, limit, false, p.VisualCollection, visualVector)
+	if err != nil {
+		return nil, err
+	}
+	return fuseResults(written, visual, limit), nil
+}
+
+func (p *Pipeline) searchCollection(ctx context.Context, tenant, resourceID string, limit int, withContext bool, collection string, vector []float32) ([]Result, error) {
+	transcripts := make(map[string]transcriptContext)
 	filter := storage.TenantFilter(tenant)
 	filter.Should = []storage.FieldMatch{
 		{Field: storage.FieldIndexVersion, Value: p.indexVersion(documentVersion)},
 		{Field: storage.FieldIndexVersion, Value: p.indexVersion(transcriptVersion)},
+		{Field: storage.FieldIndexVersion, Value: p.indexVersion(imageVersion)},
+		{Field: storage.FieldIndexVersion, Value: p.indexVersion("image-v1")},
+		{Field: storage.FieldIndexVersion, Value: p.indexVersion("image-v2")},
+		{Field: storage.FieldIndexVersion, Value: p.indexVersion(videoVersion)},
+		{Field: storage.FieldIndexVersion, Value: p.indexVersion(previousVideoVersion)},
+		{Field: storage.FieldIndexVersion, Value: p.indexVersion(visualImageVersion)},
+		{Field: storage.FieldIndexVersion, Value: p.indexVersion(visualVideoVersion)},
 	}
 	if resourceID != "" {
 		filter.Must = append(filter.Must, storage.FieldMatch{Field: storage.FieldResourceID, Value: resourceID})
@@ -57,8 +81,8 @@ func (p *Pipeline) search(ctx context.Context, tenant, query, resourceID string,
 	resources := make(map[string]storage.Resource)
 	const batch = 64
 	for offset := uint64(0); ; offset += batch {
-		hits, err := p.Vectors.Search(ctx, p.Collection, storage.SearchQuery{
-			VectorName: "dense", Vector: vectors[0], Filter: filter, Limit: batch, Offset: offset, WithPayload: true,
+		hits, err := p.Vectors.Search(ctx, collection, storage.SearchQuery{
+			VectorName: "dense", Vector: vector, Filter: filter, Limit: batch, Offset: offset, WithPayload: true,
 		})
 		if err != nil {
 			return nil, failed("index_unavailable", err)
@@ -100,15 +124,15 @@ func (p *Pipeline) search(ctx context.Context, tenant, query, resourceID string,
 				}
 			}
 			result := Result{ResourceID: id, FileName: resource.FileName, FragmentID: hit.ID,
-				Text: text, Score: hit.Score, Page: page, Pages: pages, Section: section, Sheet: sheet, Cells: cells}
-			if version == p.indexVersion(transcriptVersion) {
+				Text: text, Score: hit.Score, Page: page, Pages: pages, Section: section, Sheet: sheet, Cells: cells, ContentType: resource.ContentType}
+			if version == p.indexVersion(transcriptVersion) || version == p.indexVersion(videoVersion) || version == p.indexVersion(previousVideoVersion) || version == p.indexVersion(visualVideoVersion) {
 				start, startOK := hit.Payload[storage.FieldTimestampStart].(int64)
 				end, endOK := hit.Payload[storage.FieldTimestampEnd].(int64)
 				if !startOK || !endOK || start < 0 || end <= start {
 					continue
 				}
 				result.StartMS, result.EndMS = &start, &end
-				if withContext {
+				if withContext && section != "Lo que se ve" {
 					transcript, cached := transcripts[id]
 					if !cached {
 						transcript, err = p.loadTranscriptContext(ctx, resource)
@@ -137,7 +161,15 @@ type transcriptContext struct {
 }
 
 func (p *Pipeline) loadTranscriptContext(ctx context.Context, resource storage.Resource) (transcriptContext, error) {
-	path := checkpointRoot(resource, transcriptVersion) + "/fragments.json"
+	version := transcriptVersion
+	if resource.IndexVersion == p.indexVersion(visualVideoVersion) {
+		version = visualVideoVersion
+	} else if resource.IndexVersion == p.indexVersion(videoVersion) {
+		version = videoVersion
+	} else if resource.IndexVersion == p.indexVersion(previousVideoVersion) {
+		version = previousVideoVersion
+	}
+	path := checkpointRoot(resource, version) + "/fragments.json"
 	var fragments []Fragment
 	found, err := readCheckpoint(ctx, p.Objects, p.DerivedContainer, path, &fragments)
 	if err != nil || !found {
@@ -167,7 +199,7 @@ func (t transcriptContext) expand(hit *Result) {
 		if first > 0 {
 			neighbor := t.fragments[first-1]
 			added := 1 + utf8.RuneCountInString(neighbor.Text)
-			if *t.fragments[first].StartMS-*neighbor.EndMS <= maxGapMS && size+added <= contextRunes {
+			if neighbor.Section == hit.Section && *t.fragments[first].StartMS-*neighbor.EndMS <= maxGapMS && size+added <= contextRunes {
 				first--
 				size += added
 			}
@@ -175,7 +207,7 @@ func (t transcriptContext) expand(hit *Result) {
 		if last+1 < len(t.fragments) {
 			neighbor := t.fragments[last+1]
 			added := 1 + utf8.RuneCountInString(neighbor.Text)
-			if *neighbor.StartMS-*t.fragments[last].EndMS <= maxGapMS && size+added <= contextRunes {
+			if neighbor.Section == hit.Section && *neighbor.StartMS-*t.fragments[last].EndMS <= maxGapMS && size+added <= contextRunes {
 				last++
 				size += added
 			}

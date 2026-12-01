@@ -138,11 +138,14 @@ modelo en GPU. Los comandos están al final del [README](../README.md#phase-4-st
 
 ## Fase 6 — Procesamiento multimodal
 
-- [ ] Integración de FFmpeg y OpenCV
-- [ ] Integración de faster-whisper
-- [ ] Adaptador de Qwen3-VL
-- [ ] Adaptador de Cosmos-Embed1 (NVIDIA NIM)
-- [ ] Búsqueda multimodal con fusión RRF
+- [x] FFmpeg para audio y muestreo de fotogramas con marcas de tiempo
+- [x] Whisper Small con faster-whisper en CPU/CUDA y Transformers en ROCm
+- [x] Adaptador Qwen3-VL para fotos y fotogramas
+- [x] Muestreo periódico y por cambios de escena con FFmpeg
+- [x] Consulta de fotogramas del original por marca de tiempo o evidencia insuficiente
+- [x] Embeddings de fotos y fotogramas con SigLIP en el despliegue local AMD (ADR 0003)
+- [x] Fusión RRF de búsqueda textual y reranking para evidencias de vídeo
+- [x] Fusión RRF con un índice de embeddings visuales
 
 ## Fase 7 — Evolución hacia microservicios
 

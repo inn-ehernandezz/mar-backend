@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"mar-backend/internal/documents"
 )
 
 func TestAnswerRequiresSourcesWithVerifiedQuotes(t *testing.T) {
@@ -115,5 +117,73 @@ func TestRejectsIncompleteAnswerWithAValidCitation(t *testing.T) {
 	got, err := session.generate(t.Context(), question, []passageQuote{{ID: 1, Text: passage}})
 	if err != nil || got.Status != "insufficient_evidence" || len(got.Sources) != 0 || calls != 2 {
 		t.Fatalf("incomplete answer accepted: %+v, calls=%d, err=%v", got, calls, err)
+	}
+}
+
+type testSearcher []documents.Result
+
+func (s testSearcher) Search(context.Context, string, string, string, int) ([]documents.Result, error) {
+	return s, nil
+}
+
+func TestScopedPhotoKeepsOCRAndDescriptionWhenRerankerDropsThem(t *testing.T) {
+	session := querySession{
+		resourceID: "image",
+		service: &Service{
+			Search: testSearcher{
+				{ResourceID: "image", ContentType: "image/png", FragmentID: "ocr", Text: "MARINA NORTE"},
+				{ResourceID: "image", ContentType: "image/png", FragmentID: "caption", Text: "A red circle next to a sign."},
+			},
+			Ranker: testRanker(func(string, []string) ([]int, error) { return nil, nil }),
+		},
+	}
+	found, err := session.retrieve(t.Context(), "¿Qué dice el cartel?")
+	if err != nil || len(found) != 2 || found[0].FragmentID != "ocr" || found[1].FragmentID != "caption" {
+		t.Fatalf("missing complementary image evidence: %+v, %v", found, err)
+	}
+}
+
+func TestImageLocationKeepsTheCitedSpatialRelation(t *testing.T) {
+	const question = "¿Dónde está el gato?"
+	const passage = "A cat is on top of an awning."
+	source := Source{FragmentID: "description", ContentType: "image/jpeg", Text: passage}
+	session := querySession{
+		sources: []Source{source},
+		service: &Service{Chat: testChat(func(messages []Message, schema json.RawMessage) Message {
+			switch string(schema) {
+			case quotesSchema:
+				return Message{Content: `{"quotes":[{"source_id":1,"quote":"` + passage + `"}]}`}
+			case answerSchema:
+				return Message{Content: `{"answer":"El gato está encima de un toldo.","source_ids":[1]}`}
+			case verificationSchema:
+				if !strings.Contains(messages[1].Content, passage) {
+					t.Fatalf("missing original spatial evidence: %s", messages[1].Content)
+				}
+				return Message{Content: `{"reason":"La cita localiza al gato.","supported":true}`}
+			default:
+				t.Fatalf("unexpected schema: %s", schema)
+				return Message{}
+			}
+		})},
+	}
+	got, err := session.answerImage(t.Context(), question, []evidence{{ID: 1, Source: source}})
+	if err != nil || got.Status != "answered" || got.Answer != "El gato está encima de un toldo." || len(got.Sources) != 1 {
+		t.Fatalf("wrong photo location: %+v, %v", got, err)
+	}
+}
+
+func TestScopedPhotoRequiresEvidenceForTheRequestedCorner(t *testing.T) {
+	session := querySession{
+		resourceID: "image",
+		service: &Service{
+			Search: testSearcher{
+				{ResourceID: "image", ContentType: "image/jpeg", FragmentID: "ocr", Text: "A A"},
+				{ResourceID: "image", ContentType: "image/jpeg", FragmentID: "scene", Text: "A market with shops and awnings."},
+			},
+		},
+	}
+	found, err := session.retrieve(t.Context(), "¿Qué se ve en la ventana de arriba a la derecha?")
+	if err != nil || len(found) != 0 {
+		t.Fatalf("accepted unlocated observations: %+v, %v", found, err)
 	}
 }

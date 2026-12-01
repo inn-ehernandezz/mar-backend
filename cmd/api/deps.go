@@ -94,11 +94,7 @@ func ensureStorage(ctx context.Context, cfg config.Config, deps *dependencies, l
 		reportEnsureCollectionError(logger, cfg.Qdrant.TextCollection, err)
 	}
 
-	// Colección visual: Cosmos-Embed1. La dimensión oficial por variante aún no
-	// está confirmada (ver ADR 0004), de modo que la colección solo se crea si
-	// la configuración declara una dimensión válida. Sin ella no se indexa
-	// contenido visual en lugar de crear una colección con una dimensión
-	// inventada.
+	// Cada modelo visual utiliza su propia colección y dimensión.
 	if cfg.Qdrant.VisualCollectionVectorSize > 0 {
 		visualSpec := storage.CollectionSpec{
 			Name: cfg.Qdrant.VisualCollection,
@@ -115,8 +111,7 @@ func ensureStorage(ctx context.Context, cfg config.Config, deps *dependencies, l
 		}
 	} else {
 		logger.Warn("colección vectorial visual omitida: MAR_QDRANT_VISUAL_VECTOR_SIZE no está definida",
-			slog.String("collection", cfg.Qdrant.VisualCollection),
-			slog.String("motivo", "dimensión de Cosmos-Embed1 pendiente de confirmar (ADR 0004)"))
+			slog.String("collection", cfg.Qdrant.VisualCollection))
 	}
 }
 

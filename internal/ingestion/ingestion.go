@@ -18,6 +18,7 @@ import (
 const jobType = "ingestion"
 const documentJobType = "document_indexing"
 const transcriptJobType = "transcript_indexing"
+const imageJobType = "image_indexing"
 
 var ErrUnsupportedIndexType = errors.New("formato no admitido para indexado")
 
@@ -118,6 +119,8 @@ func (s *Service) Index(ctx context.Context, tenant, resourceID, key, requestID 
 	namespace := "mar-document"
 	if kind == transcriptJobType {
 		namespace = "mar-transcript"
+	} else if kind == imageJobType {
+		namespace = "mar-image"
 	}
 	jobID := storage.DeterministicPointID(namespace, tenant, resourceID, key)
 	return s.queueResource(ctx, resource, jobID, requestID, kind)
@@ -126,6 +129,9 @@ func (s *Service) Index(ctx context.Context, tenant, resourceID, key, requestID 
 func indexingJobType(contentType string) string {
 	if documents.MediaPipeline(contentType) != "" {
 		return transcriptJobType
+	}
+	if documents.SupportedImage(contentType) {
+		return imageJobType
 	}
 	if documents.Supported(contentType) {
 		return documentJobType
@@ -140,6 +146,8 @@ func (s *Service) queueResource(ctx context.Context, resource storage.Resource, 
 	}
 	if kind == transcriptJobType {
 		job.Pipeline = documents.MediaPipeline(resource.ContentType)
+	} else if kind == imageJobType {
+		job.Pipeline = "image"
 	}
 	job, err := s.enqueue(ctx, job, 1, time.Now(), "")
 	if errors.Is(err, storage.ErrConflict) {

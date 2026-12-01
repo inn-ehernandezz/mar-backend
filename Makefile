@@ -2,7 +2,8 @@ SHELL := /bin/bash
 GO ?= go
 DOCUMENTS_COMPOSE := docker compose -f compose.yaml -f compose.documents.yaml --profile app --profile messaging --profile documents
 QUERIES_COMPOSE := $(DOCUMENTS_COMPOSE) -f compose.queries.yaml -f compose.queries.gpu.yaml
-ALL_QUERY_MODELS := $(QUERIES_COMPOSE) --profile query-gpu --profile query-backup
+ALL_DOCUMENT_MODELS := $(DOCUMENTS_COMPOSE) -f compose.vision.yaml
+ALL_QUERY_MODELS := $(QUERIES_COMPOSE) -f compose.vision.yaml --profile query-gpu --profile query-backup
 
 .DEFAULT_GOAL := help
 
@@ -56,13 +57,13 @@ up-document-models: ## Levanta el extractor y BGE-M3 con GPU
 	bash deploy/docker/start-documents.sh models $(DOCUMENTS_COMPOSE)
 
 stop-documents: ## Detiene la fase documental conservando contenedores y datos
-	$(DOCUMENTS_COMPOSE) stop
+	$(ALL_DOCUMENT_MODELS) stop
 
 documents-ps: ## Muestra el estado de la pila documental
-	$(DOCUMENTS_COMPOSE) ps
+	$(ALL_DOCUMENT_MODELS) ps
 
 documents-logs: ## Sigue los registros del worker, el extractor y el modelo
-	$(DOCUMENTS_COMPOSE) logs -f api worker media embeddings
+	$(ALL_DOCUMENT_MODELS) logs -f api worker media embeddings vision
 
 up-queries: ## Levanta las consultas con GPU obligatoria por defecto
 	bash deploy/docker/start-documents.sh queries $(QUERIES_COMPOSE)

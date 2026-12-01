@@ -17,19 +17,25 @@ import (
 
 const documentVersion = "document-v1"
 const transcriptVersion = "transcript-v1"
+const imageVersion = "image-v3"
+const videoVersion = "video-v2"
+const previousVideoVersion = "video-v1"
+const visualImageVersion = "image-v4-siglip"
+const visualVideoVersion = "video-v3-siglip"
 const batchSize = 8
 const maxFragments = 3000
 const checkpointLimit = 24 << 20
 
 type Fragment struct {
-	Text    string `json:"text"`
-	Page    int    `json:"page,omitempty"`
-	Pages   []int  `json:"pages,omitempty"`
-	Section string `json:"section,omitempty"`
-	Sheet   string `json:"sheet,omitempty"`
-	Cells   string `json:"cells,omitempty"`
-	StartMS *int64 `json:"start_ms,omitempty"`
-	EndMS   *int64 `json:"end_ms,omitempty"`
+	VisualVector []float32 `json:"visual_vector,omitempty"`
+	Text         string    `json:"text"`
+	Page         int       `json:"page,omitempty"`
+	Pages        []int     `json:"pages,omitempty"`
+	Section      string    `json:"section,omitempty"`
+	Sheet        string    `json:"sheet,omitempty"`
+	Cells        string    `json:"cells,omitempty"`
+	StartMS      *int64    `json:"start_ms,omitempty"`
+	EndMS        *int64    `json:"end_ms,omitempty"`
 }
 
 type Failure struct {
@@ -42,6 +48,8 @@ func (f *Failure) Error() string { return fmt.Sprintf("%s: %v", f.Code, f.Err) }
 func (f *Failure) Unwrap() error { return f.Err }
 
 type Pipeline struct {
+	VideoVision      bool
+	VisualCollection string
 	Objects          storage.ObjectStore
 	Resources        storage.ResourceRepository
 	Vectors          storage.VectorStore
@@ -69,6 +77,10 @@ func MediaPipeline(contentType string) string {
 	return ""
 }
 
+func SupportedImage(contentType string) bool {
+	return contentType == "image/jpeg" || contentType == "image/png"
+}
+
 func Supported(contentType string) bool {
 	switch strings.ToLower(strings.TrimSpace(strings.SplitN(contentType, ";", 2)[0])) {
 	case "application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -84,9 +96,23 @@ func Supported(contentType string) bool {
 // next dependency. Acknowledged and ambiguous Qdrant writes are safe to repeat.
 func (p *Pipeline) Run(ctx context.Context, resource storage.Resource, stage func(string, int32) error) error {
 	media := MediaPipeline(resource.ContentType) != ""
+	image := SupportedImage(resource.ContentType)
 	extractionVersion, extractionStage := documentVersion, "extracting"
 	if media {
 		extractionVersion, extractionStage = transcriptVersion, "transcribing"
+		if p.VideoVision && MediaPipeline(resource.ContentType) == "video" {
+			extractionVersion = videoVersion
+		}
+	} else if image {
+		extractionVersion, extractionStage = imageVersion, "analyzing_image"
+	}
+	if p.VisualCollection != "" {
+		switch extractionVersion {
+		case imageVersion:
+			extractionVersion = visualImageVersion
+		case videoVersion:
+			extractionVersion = visualVideoVersion
+		}
 	}
 	indexVersion := p.indexVersion(extractionVersion)
 	root := checkpointRoot(resource, extractionVersion)
@@ -110,17 +136,19 @@ func (p *Pipeline) Run(ctx context.Context, resource storage.Resource, stage fun
 			var remote *RemoteError
 			if errors.As(err, &remote) && remote.Permanent {
 				code := "document_rejected"
+				if media {
+					code = "media_rejected"
+				} else if image {
+					code = "image_rejected"
+				}
 				switch remote.Code {
 				case "no_extractable_text", "document_integrity_error", "document_too_large",
 					"too_many_fragments", "too_many_cells", "invalid_document_format",
 					"office_archive_too_large", "invalid_office_document", "document_conversion_failed",
 					"no_audio_track", "no_speech_detected", "invalid_media_format", "media_duration_exceeded",
-					"media_integrity_error", "media_too_large", "truncated_media":
+					"media_integrity_error", "media_too_large", "truncated_media",
+					"image_integrity_error", "image_too_large", "truncated_image", "image_dimensions_exceeded", "invalid_image_format":
 					code = remote.Code
-				default:
-					if media {
-						code = "media_rejected"
-					}
 				}
 				return &Failure{code, true, err}
 			}
@@ -130,6 +158,8 @@ func (p *Pipeline) Run(ctx context.Context, resource storage.Resource, stage fun
 			code := "invalid_document_fragments"
 			if media {
 				code = "invalid_transcript_fragments"
+			} else if image {
+				code = "invalid_image_fragments"
 			}
 			return &Failure{code, true, err}
 		}
@@ -206,6 +236,27 @@ func (p *Pipeline) Run(ctx context.Context, resource storage.Resource, stage fun
 		}
 		if err := p.Vectors.Upsert(ctx, p.Collection, points); err != nil {
 			return failed("index_unavailable", err)
+		}
+		if p.VisualCollection != "" {
+			var visual []storage.VectorPoint
+			for i, fragment := range batch {
+				if len(fragment.VisualVector) == 0 {
+					continue
+				}
+				if !validVisualVector(fragment.VisualVector) {
+					return failed("invalid_visual_embedding", errors.New("vector visual inválido"))
+				}
+				point := points[i]
+				point.Vectors = map[string][]float32{"dense": fragment.VisualVector}
+				point.Payload[storage.FieldModelName] = visualModel
+				point.Payload[storage.FieldModelVersion] = visualRevision
+				visual = append(visual, point)
+			}
+			if len(visual) > 0 {
+				if err := p.Vectors.Upsert(ctx, p.VisualCollection, visual); err != nil {
+					return failed("visual_index_unavailable", err)
+				}
+			}
 		}
 	}
 

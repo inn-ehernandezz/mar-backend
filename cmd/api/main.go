@@ -97,6 +97,9 @@ func run() error {
 				Client: client, GPU: inference.NewGPU(models.RerankerGPUURL, 1), MaxResponseBytes: models.MaxResponseBytes,
 			}},
 		}
+		if models.Qwen3VisionURL != "" {
+			queries.Photos = service.Documents
+		}
 	}
 	if cfg.Bus.Enabled {
 		bus, err := servicebus.New(cfg.Bus)

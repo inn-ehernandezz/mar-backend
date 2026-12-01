@@ -20,7 +20,7 @@ context-aware responses through a scalable and modular architecture.
 | 3 | Data Ingestion and Asynchronous Processing | ✅ Completed |
 | 4 | Document Processing and AI | ✅ Completed |
 | 5 | Agentic RAG for documents | ✅ Completed |
-| 6 | Multimodal Processing | 🚧 In progress (audio and video transcription) |
+| 6 | Multimodal Processing | ✅ Closed and verified on the local AMD stack |
 | 7 | Evolution Towards Microservices | ⏳ Pending |
 
 The document workflow runs from asynchronous upload and indexing to semantic
@@ -48,7 +48,7 @@ emulators, so it needs no Azure account or subscription.
   host-development and test commands below.
 - Use a Linux x86-64 Docker engine for the full stack and make a compatible
   NVIDIA or AMD GPU available to Docker. The GPU needs sufficient VRAM for
-  BGE-M3, Whisper, Qwen3 and the reranker. The Service Bus emulator uses SQL
+  BGE-M3, Whisper, Qwen3-VL, Qwen3 and the reranker. The Service Bus emulator uses SQL
   Server. [SQL Server Docker requirements](https://learn.microsoft.com/en-us/sql/linux/quickstart-install-connect-docker?view=sql-server-ver17)
 - Allow network access for the first run to download container images, build
   dependencies and Hugging Face model weights. Leave room in Docker storage
@@ -87,7 +87,7 @@ to check the Service Bus emulator. The emulator can return `503` while its
 SQL Server initializes. The command retries during that window. See the
 [host ports](#host-ports) below if Docker reports an address already in use.
 
-`make up-queries` requires GPU startup for BGE-M3, Whisper, Qwen3 and the
+`make up-queries` requires GPU startup for BGE-M3, Whisper, Qwen3-VL, Qwen3 and the
 reranker. To use CPU for every model in development, run
 `MAR_DOCUMENT_ACCELERATOR=cpu MAR_RAG_ACCELERATOR=cpu make up-queries`.
 For a slow first model download, increase the per-service wait, for example
@@ -281,7 +281,7 @@ contents. See the [HTTP contract](contracts/openapi/openapi.yaml) and the
 
 Use the same local `.env` as for asynchronous ingestion. The first start
 downloads the BGE-M3 weights and the first PDF warms up the Docling models.
-Model caches use Docker volumes. Docling and Tesseract run on CPU. At
+Model caches use Docker volumes. Docling and Tesseract run on CPU by default. Set `MAR_DOCLING_DEVICE=cuda` to test Docling layout and tables on a CUDA or ROCm container. Tesseract continues to use CPU. At
 startup MAR checks which GPUs Docker can access. It tries NVIDIA with
 Text Embeddings Inference (TEI), then AMD with Infinity and PyTorch ROCm.
 GPU startup is required by default. Set `MAR_DOCUMENT_ACCELERATOR=auto` to
@@ -581,7 +581,8 @@ MP4, WebM or MOV) using the same resource endpoint as for documents. The
 worker decodes the first audio track with FFmpeg and runs multilingual
 Whisper Small on GPU by default. The NVIDIA image uses faster-whisper with
 CUDA. The AMD image uses Transformers with PyTorch ROCm. The media service
-logs the selected Whisper device. Pinned Whisper weights are downloaded into
+logs the selected Whisper device. On AMD, an unsupported MIOpen convolution
+retries transcription with Faster-Whisper on CPU. Pinned Whisper weights are downloaded into
 the persistent model cache at GPU startup or on the first CPU transcription
 when a CPU mode was selected explicitly.
 
@@ -615,8 +616,40 @@ multiple segments. The citation interval covers the passages used, and MAR
 checks that the answer addresses the question and is supported by its sources.
 Previously indexed transcripts can use this context from their saved fragments.
 
-The default upload limit is 100 MiB for the multipart request. The audio
-timeline is limited to 30 minutes. A video without an audio track fails
-with `no_audio_track`, and a track with no detected speech fails with
-`no_speech_detected`. Previously uploaded media can be transcribed with
+The default upload limit is 100 MiB for the multipart request. The media timeline is limited to 30 minutes. With the vision service enabled, FFmpeg samples up to eight regularly spaced frames and up to four additional frames at scene changes. Qwen3-VL describes those frames. For questions about a change, MAR can compare sampled states and cite each playback time. When a question about a specific video gives a time such as `00:01.800`, MAR opens the original and checks a frame at that time. If indexed evidence is insufficient, it can also inspect up to four additional frames. Citations distinguish `Lo que se oye` from `Lo que se ve` and use the original playback time. Silent videos can be indexed through their frames. Audio without speech fails with `no_speech_detected`. Previously uploaded media can be reindexed with
 `POST /v1/resources/{id}/index` using its existing resource ID.
+
+## Multimodal retrieval
+
+The vision Compose profile enables SigLIP Base on CPU. It indexes image
+pixels from photos and video frames in the 768-dimensional
+`visual_embeddings_siglip` collection. BGE-M3 indexes text, transcripts,
+OCR and Qwen3-VL descriptions in the text collection. MAR combines both
+rankings using reciprocal rank fusion. When both rankings return the same
+fragment, MAR merges their contributions under one citation. In a fused
+result, `score` is the RRF score.
+
+Phase 6 is closed and verified on the local AMD stack. The local migration
+reindexed 34 existing photos and videos with their original resource IDs.
+A check against Qdrant confirmed 83 active visual vectors across all 36 local
+photos and videos, including the two resources already indexed with SigLIP.
+
+In other deployments, previously indexed media remains searchable by its text
+and descriptions.
+Use `POST /v1/resources/{id}/index` to add image embeddings to an existing
+resource. The reindex keeps the original resource ID.
+
+## Phase 6 photo queries
+
+Upload a JPEG or static PNG with the same `POST /v1/resources` multipart request
+and wait for `stage: image_indexed`. The worker uses Spanish and English
+Tesseract OCR for visible text and Qwen3-VL to describe objects, colors and their positions. When Tesseract finds fewer than 12 alphanumeric characters, the same vision call also asks for a literal reading. Each OCR fragment identifies its engine. The visual model runs as a separate Vulkan service on the GPU
+selected by the existing startup script. Images can have up to 32 megapixels.
+
+Send a question to `POST /v1/queries` with the photo's `resource_id`.
+For example, ask «¿Qué dice el cartel?» or «¿De qué color es el círculo
+junto al cartel?». Search hits and citations identify the original resource
+and label the text as visible text or an image description. Use
+`POST /v1/resources/{id}/index` to process an existing JPEG or PNG.
+For location and count questions, queries require a description that supports
+the requested location or count. Reindex a photo to refresh its OCR fragments.

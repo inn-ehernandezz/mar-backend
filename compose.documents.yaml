@@ -27,6 +27,8 @@ services:
       dockerfile: deploy/docker/media.Dockerfile
     image: mar-backend/media:dev
     restart: unless-stopped
+    environment:
+      MAR_DOCLING_DEVICE: "${MAR_DOCLING_DEVICE:-cpu}"
     volumes:
       - docling-models:/models
     networks: [mar]

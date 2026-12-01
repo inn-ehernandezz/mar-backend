@@ -15,8 +15,9 @@ func FromConfig(cfg config.Config, objects storage.ObjectStore, resources storag
 		embeddingURL = cfg.Inference.BGEM3CPUURL
 		accelerator = inference.NewGPU(cfg.Inference.BGEM3URL, 2)
 	}
-	return &Pipeline{
-		Objects: objects, Resources: resources, Vectors: vectors,
+	pipeline := &Pipeline{
+		VideoVision: cfg.Inference.Qwen3VisionURL != "",
+		Objects:     objects, Resources: resources, Vectors: vectors,
 		RawContainer: cfg.Blob.ContainerRaw, DerivedContainer: cfg.Blob.ContainerDerived,
 		Collection: cfg.Qdrant.TextCollection, ModelRevision: cfg.Documents.ModelRevision,
 		Extract: HTTPExtractor{
@@ -28,4 +29,8 @@ func FromConfig(cfg config.Config, objects storage.ObjectStore, resources storag
 			MaxResponseBytes: cfg.Inference.MaxResponseBytes,
 		},
 	}
+	if cfg.Qdrant.VisualCollectionVectorSize == visualVectorSize && cfg.Inference.Qwen3VisionURL != "" {
+		pipeline.VisualCollection = cfg.Qdrant.VisualCollection
+	}
+	return pipeline
 }

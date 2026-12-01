@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from math import ceil, floor, isfinite
+import logging
 import os
 import subprocess
 from types import SimpleNamespace
@@ -138,10 +139,15 @@ def transcribe(source, audio):
             raise Rejected("no_speech_detected")
         samples = np.frombuffer(wav.readframes(frames), dtype="<i2").astype(np.float32)
     samples /= 32768
+    duration_ms = ceil(frames * 1000 / SAMPLE_RATE)
     if DEVICE == "rocm":
-        segments = rocm_segments(samples)
-    else:
-        segments, _ = whisper().transcribe(
-            samples, vad_filter=True, condition_on_previous_text=False,
-        )
-    return transcript_fragments(segments, ceil(frames * 1000 / SAMPLE_RATE))
+        try:
+            return transcript_fragments(rocm_segments(samples), duration_ms)
+        except RuntimeError as exc:
+            if "miopenStatusUnknownError" not in str(exc):
+                raise
+            logging.getLogger(__name__).warning("MIOpen no pudo ejecutar Whisper. Reintentando en CPU.")
+    segments, _ = whisper().transcribe(
+        samples, vad_filter=True, condition_on_previous_text=False,
+    )
+    return transcript_fragments(segments, duration_ms)

@@ -17,7 +17,7 @@ Comparar vectores de espacios distintos produce puntuaciones sin significado, y 
 | Colección | Modelo | Contenido |
 |---|---|---|
 | `text_embeddings` | BGE-M3 | Documentos, transcripciones y descripciones visuales de Qwen3-VL |
-| `visual_embeddings` | Cosmos-Embed1 | Escenas y fragmentos visuales de vídeo |
+| `visual_embeddings_siglip` | SigLIP Base (768 dimensiones) | Fotos y fotogramas en la pila local AMD |
 
 2. **Vectores nombrados** dentro de la colección para las distintas salidas del mismo modelo (`dense`, `sparse`, `colbert`), **cuando el motor desplegado las exponga**. No se asume que vLLM y FlagEmbedding ofrezcan las mismas salidas.
 3. **Prohibido comparar vectores de modelos distintos.**
@@ -48,5 +48,4 @@ Comparar vectores de espacios distintos produce puntuaciones sin significado, y 
 
 ## Pendiente
 
-- Confirmar la **dimensión** de los vectores de Cosmos-Embed1 por variante.
 - Confirmar qué salidas de BGE-M3 expone el motor elegido.

@@ -49,6 +49,8 @@ func (e HTTPExtractor) Extract(ctx context.Context, resource storage.Resource, b
 	path, timeout := "/extract", 5*time.Minute
 	if MediaPipeline(resource.ContentType) != "" {
 		path, timeout = "/transcribe", 17*time.Minute
+	} else if SupportedImage(resource.ContentType) {
+		path = "/image"
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

@@ -116,6 +116,7 @@ services:
 
   servicebus-db:
     profiles: [messaging]
+    restart: unless-stopped
     image: mcr.microsoft.com/mssql/server:2022-latest
     environment:
       ACCEPT_EULA: "${MAR_EMULATOR_ACCEPT_EULA:-N}"
@@ -126,6 +127,7 @@ services:
 
   servicebus:
     profiles: [messaging]
+    restart: unless-stopped
     image: mcr.microsoft.com/azure-messaging/servicebus-emulator:latest
     depends_on: [servicebus-db]
     environment:

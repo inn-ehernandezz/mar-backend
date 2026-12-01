@@ -68,7 +68,7 @@ paths:
       tags: [resources]
       summary: Subida de un recurso y creación del trabajo de ingesta
       operationId: createResource
-      description: Guarda el original y encola el trabajo. Con el procesamiento de texto habilitado, se indexan automáticamente los documentos y se transcriben los audios y vídeos admitidos.
+      description: Guarda el original y encola el trabajo. Con el procesamiento de texto habilitado, se indexan documentos, transcripciones de audio y vídeo, fotogramas de vídeo con visión habilitada, y texto visible y descripciones de imágenes JPEG y PNG.
       parameters:
         - $ref: "#/components/parameters/TenantID"
         - in: header
@@ -135,7 +135,7 @@ paths:
   /v1/resources/{id}/index:
     post:
       tags: [resources]
-      summary: Encola el indexado de un documento o la transcripción de un audio o vídeo ya almacenado
+      summary: Encola el indexado de un recurso ya almacenado
       operationId: indexResource
       parameters:
         - $ref: "#/components/parameters/TenantID"
@@ -202,7 +202,7 @@ paths:
       tags: [search]
       summary: Búsqueda semántica directa, sin agente
       operationId: search
-      description: Busca fragmentos de documentos y transcripciones del tenant con BGE-M3.
+      description: Busca en documentos, transcripciones y descripciones y texto visible de imágenes del tenant con BGE-M3.
       parameters:
         - $ref: "#/components/parameters/TenantID"
       requestBody:
@@ -237,7 +237,7 @@ paths:
   /v1/queries:
     post:
       tags: [queries]
-      summary: Responde una pregunta con citas de documentos y transcripciones
+      summary: Responde una pregunta con citas de documentos, transcripciones e imágenes
       operationId: query
       description: Recupera y reordena fragmentos del tenant antes de generar una respuesta. Puede realizar búsquedas adicionales dentro del mismo ámbito.
       parameters:
@@ -379,6 +379,7 @@ components:
       properties:
         resource_id: {type: string, format: uuid}
         file_name: {type: string}
+        content_type: {type: string}
         fragment_id: {type: string, format: uuid}
         text: {type: string}
         score: {type: number}
@@ -408,6 +409,7 @@ components:
       properties:
         resource_id: {type: string, format: uuid}
         file_name: {type: string}
+        content_type: {type: string}
         fragment_id: {type: string, format: uuid}
         text: {type: string}
         page: {type: integer, minimum: 1}

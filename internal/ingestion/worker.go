@@ -55,7 +55,7 @@ func (s *Service) Process(ctx context.Context, event Event) (reason string, err 
 		return "unexpected_attempt", nil
 	}
 
-	if job.JobType == documentJobType || job.JobType == transcriptJobType {
+	if isIndexJob(job.JobType) {
 		return s.processIndex(ctx, job, event.Attempt)
 	}
 

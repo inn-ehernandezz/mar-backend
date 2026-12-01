@@ -109,6 +109,16 @@ type HTTPReranker struct{ ModelEndpoint }
 const minPassageRelevance = 0.05
 
 func (m HTTPReranker) Rank(ctx context.Context, question string, texts []string) ([]int, error) {
+	return m.rank(ctx, question, texts, true)
+}
+
+// RankAll ranks observations of one selected image, where short descriptions
+// can be relevant even when their absolute score is low.
+func (m HTTPReranker) RankAll(ctx context.Context, question string, texts []string) ([]int, error) {
+	return m.rank(ctx, question, texts, false)
+}
+
+func (m HTTPReranker) rank(ctx context.Context, question string, texts []string, applyThreshold bool) ([]int, error) {
 	request := struct {
 		Model     string   `json:"model"`
 		Query     string   `json:"query"`
@@ -143,7 +153,7 @@ func (m HTTPReranker) Rank(ctx context.Context, question string, texts []string)
 	})
 	order := make([]int, 0, len(texts))
 	for _, hit := range response.Results {
-		if *hit.Score < minPassageRelevance {
+		if applyThreshold && *hit.Score < minPassageRelevance {
 			break
 		}
 		order = append(order, *hit.Index)
