@@ -84,7 +84,7 @@ func (r *JobRepository) Enqueue(ctx context.Context, job storage.Job, event stor
 		action, {ActionType: aztables.TransactionTypeAdd, Entity: eventBody},
 	}, nil)
 	if err != nil {
-		return storage.Job{}, fmt.Errorf("table: guardar trabajo y outbox: %w", mapTransactionError(err))
+		return storage.Job{}, fmt.Errorf("table: save job and outbox: %w", mapTransactionError(err))
 	}
 	return job, nil
 }
@@ -151,7 +151,7 @@ func (r *JobRepository) VisitPending(ctx context.Context, now time.Time, visit f
 		}
 		id, ok := strings.CutPrefix(entity.RowKey, "outbox:")
 		if !ok {
-			return fmt.Errorf("table: fila de outbox inválida %q", entity.RowKey)
+			return fmt.Errorf("table: invalid outbox row %q", entity.RowKey)
 		}
 		available, err := parseTime(entity.AvailableAt)
 		if err != nil {

@@ -6,50 +6,50 @@ import (
 	"time"
 )
 
-// ObjectStore es el puerto de almacenamiento de objetos (blobs). Abstrae Azure
-// Blob Storage (Azurite en local, Azure real en producción) sin exponer
-// detalles del SDK.
+// ObjectStore is the object (blob) storage port. It abstracts Azure
+// Blob Storage (Azurite locally, real Azure in production) without exposing
+// SDK details.
 type ObjectStore interface {
-	// EnsureContainer crea el contenedor si no existe. Es idempotente.
+	// EnsureContainer creates the container if it does not exist. It is idempotent.
 	EnsureContainer(ctx context.Context, container string) error
-	// Put sube un objeto leyéndolo desde un io.Reader, sin cargarlo completo
-	// en memoria.
+	// Put uploads an object by reading it from an io.Reader, without loading it
+	// entirely into memory.
 	Put(ctx context.Context, in PutObjectInput) (ObjectInfo, error)
-	// Get descarga un objeto y devuelve un lector en streaming. Quien llama es
-	// responsable de cerrar Body.
+	// Get downloads an object and returns a streaming reader. The caller is
+	// responsible for closing Body.
 	Get(ctx context.Context, container, name string) (ObjectReader, error)
-	// Stat devuelve los metadatos de un objeto sin descargar su contenido.
+	// Stat returns the metadata of an object without downloading its content.
 	Stat(ctx context.Context, container, name string) (ObjectInfo, error)
-	// Exists indica si un objeto existe.
+	// Exists indicates whether an object exists.
 	Exists(ctx context.Context, container, name string) (bool, error)
-	// Delete elimina un objeto. Es idempotente: borrar algo inexistente no es
-	// un error.
+	// Delete removes an object. It is idempotent: deleting something nonexistent
+	// is not an error.
 	Delete(ctx context.Context, container, name string) error
-	// List enumera objetos por prefijo con paginación por continuación.
+	// List enumerates objects by prefix with continuation pagination.
 	List(ctx context.Context, in ListOptions) (ListResult, error)
-	// Ping comprueba la disponibilidad del servicio de almacenamiento.
+	// Ping checks the availability of the storage service.
 	Ping(ctx context.Context) error
 }
 
-// PutObjectInput describe una subida de objeto.
+// PutObjectInput describes an object upload.
 type PutObjectInput struct {
 	Container string
 	Name      string
 	Body      io.Reader
-	// Size es el tamaño en bytes si se conoce; 0 si es desconocido.
+	// Size is the size in bytes if known; 0 if unknown.
 	Size int64
-	// ContentType es el tipo MIME del objeto. Se conserva como metadato.
+	// ContentType is the MIME type of the object. It is preserved as metadata.
 	ContentType string
-	// Metadata son metadatos adicionales definidos por la aplicación.
+	// Metadata is additional application-defined metadata.
 	Metadata map[string]string
-	// ContentHash es el hash de integridad calculado por el productor (p. ej.
-	// SHA-256 en hexadecimal). Es opcional.
+	// ContentHash is the integrity hash computed by the producer (e.g.
+	// SHA-256 in hexadecimal). It is optional.
 	ContentHash string
-	// IfNoneMatch evita sobrescribir accidentalmente un objeto existente.
+	// IfNoneMatch prevents accidentally overwriting an existing object.
 	IfNoneMatch bool
 }
 
-// ObjectInfo describe un objeto almacenado.
+// ObjectInfo describes a stored object.
 type ObjectInfo struct {
 	Container    string
 	Name         string
@@ -60,28 +60,28 @@ type ObjectInfo struct {
 	Metadata     map[string]string
 }
 
-// ObjectReader combina el contenido en streaming con sus metadatos.
+// ObjectReader combines the streaming content with its metadata.
 type ObjectReader struct {
 	Info ObjectInfo
 	Body io.ReadCloser
 }
 
-// ListOptions describe una petición de listado por prefijo.
+// ListOptions describes a listing request by prefix.
 type ListOptions struct {
 	Container string
 	Prefix    string
-	// MaxResults acota el número de elementos por página. Si es 0 se aplica un
-	// valor por defecto del adaptador.
+	// MaxResults bounds the number of items per page. If 0, a default value from
+	// the adapter is applied.
 	MaxResults int32
-	// Continuation es el token devuelto por una llamada anterior; vacío para la
-	// primera página.
+	// Continuation is the token returned by a previous call; empty for the
+	// first page.
 	Continuation string
 }
 
-// ListResult es el resultado paginado de un listado.
+// ListResult is the paginated result of a listing.
 type ListResult struct {
 	Items []ObjectInfo
-	// Continuation es el token para solicitar la siguiente página. Vacío si no
-	// hay más resultados.
+	// Continuation is the token to request the next page. Empty if there are no
+	// more results.
 	Continuation string
 }

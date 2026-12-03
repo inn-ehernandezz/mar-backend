@@ -1,10 +1,10 @@
-# --- Secretos y configuración local ---
-# El Makefile carga .env al ejecutar `make run`. Nunca se versiona.
+# --- Secrets and local configuration ---
+# The Makefile loads .env when running `make run`. It is never committed.
 .env
 .env.*
 !.env.example
 
-# --- Artefactos de compilación de Go ---
+# --- Go build artifacts ---
 /bin/
 /dist/
 *.exe
@@ -13,26 +13,27 @@
 *.so
 *.dylib
 mar-api
+mar-worker
 
-# --- Cobertura y salidas de pruebas ---
+# --- Coverage and test outputs ---
 *.out
 coverage.*
 *.test
 
-# --- Registros y temporales ---
+# --- Logs and temporary files ---
 *.log
 /tmp/
 *.tmp
 
-# --- Editores e IDE ---
+# --- Editors and IDEs ---
 .idea/
 *.swp
 
-# --- Sistema operativo ---
+# --- Operating system ---
 .DS_Store
 Thumbs.db
 
-# --- Worker Python (workers/media) ---
+# --- Python worker (workers/media) ---
 __pycache__/
 *.py[cod]
 .venv/

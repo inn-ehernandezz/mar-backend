@@ -103,13 +103,13 @@ class Handler(BaseHTTPRequestHandler):
                     result = extract(path)
             self.reply(200, {"fragments": result})
         except (BrokenPipeError, ConnectionResetError):
-            LOGGER.info("El cliente cerró la conexión")
+            LOGGER.info("The client closed the connection")
         except Rejected as exc:
             self.reply(422, {"code": str(exc)})
         except (BadZipFile, csv.Error, UnicodeError):
             self.reply(422, {"code": "invalid_document_format"})
         except Exception:
-            LOGGER.exception("Fallo interno de extracción")
+            LOGGER.exception("Internal extraction failure")
             self.reply(503, {"code": "extractor_unavailable"})
         finally:
             slots.release()
@@ -132,7 +132,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.reply(200, {"vector": visual_embeddings.embed(text=query)})
         except Exception:
-            LOGGER.exception("Fallo de embeddings visuales")
+            LOGGER.exception("Visual embeddings failure")
             self.reply(503, {"code": "visual_embeddings_unavailable"})
 
     def receive(self, path, remaining, expected, kind):
@@ -157,15 +157,15 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(encoded)
         except (BrokenPipeError, ConnectionResetError):
-            LOGGER.info("El cliente cerró la conexión antes de recibir la respuesta")
+            LOGGER.info("The client closed the connection before receiving the response")
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     LOGGER.info("Whisper: %s", prepare_transcription())
-    LOGGER.info("Modelo visual: %s", prepare_images())
+    LOGGER.info("Vision model: %s", prepare_images())
     if visual_embeddings.ENABLED:
         visual_embeddings.embed(text="sample image")
-        LOGGER.info("Embeddings visuales: %s (CPU)", visual_embeddings.MODEL)
+        LOGGER.info("Visual embeddings: %s (CPU)", visual_embeddings.MODEL)
     with ThreadingHTTPServer(("0.0.0.0", 8090), Handler) as server:
         server.serve_forever()

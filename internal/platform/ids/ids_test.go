@@ -7,13 +7,13 @@ func TestNewIsValidAndUnique(t *testing.T) {
 	for i := 0; i < 1000; i++ {
 		id := New()
 		if !Valid(id) {
-			t.Fatalf("identificador no válido: %q", id)
+			t.Fatalf("invalid identifier: %q", id)
 		}
 		if id[14] != '4' {
-			t.Fatalf("se esperaba versión 4 en %q", id)
+			t.Fatalf("expected version 4 in %q", id)
 		}
 		if _, dup := seen[id]; dup {
-			t.Fatalf("identificador duplicado: %q", id)
+			t.Fatalf("duplicate identifier: %q", id)
 		}
 		seen[id] = struct{}{}
 	}
@@ -35,7 +35,7 @@ func TestValid(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := Valid(tc.in); got != tc.want {
-				t.Fatalf("Valid(%q) = %v, se esperaba %v", tc.in, got, tc.want)
+				t.Fatalf("Valid(%q) = %v, expected %v", tc.in, got, tc.want)
 			}
 		})
 	}

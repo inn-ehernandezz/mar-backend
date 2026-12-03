@@ -1,6 +1,6 @@
-// Package apierr define una taxonomía única de errores de la API y su mapeo
-// a códigos HTTP. Los detalles internos (causas, errores de SDK) nunca se
-// exponen al cliente.
+// Package apierr defines a single taxonomy of API errors and their mapping
+// to HTTP codes. Internal details (causes, SDK errors) are never
+// exposed to the client.
 package apierr
 
 import (
@@ -9,7 +9,7 @@ import (
 	"net/http"
 )
 
-// Code identifica la clase de error de forma estable para los clientes.
+// Code identifies the error class in a stable way for clients.
 type Code string
 
 const (
@@ -29,8 +29,8 @@ const (
 	CodeInternal             Code = "internal"
 )
 
-// Error es el error de la API. Message y Details son seguros para el cliente;
-// Cause se conserva únicamente para el registro de trazas.
+// Error is the API error. Message and Details are safe for the client;
+// Cause is kept only for trace logging.
 type Error struct {
 	Code    Code
 	Message string
@@ -48,7 +48,7 @@ func (e *Error) Error() string {
 
 func (e *Error) Unwrap() error { return e.Cause }
 
-// Is permite comparar por código con errors.Is.
+// Is allows comparing by code with errors.Is.
 func (e *Error) Is(target error) bool {
 	var other *Error
 	if !errors.As(target, &other) {
@@ -57,29 +57,29 @@ func (e *Error) Is(target error) bool {
 	return e.Code == other.Code
 }
 
-// New crea un error con código y mensaje seguro para el cliente.
+// New creates an error with a code and a message safe for the client.
 func New(code Code, message string) *Error {
 	return &Error{Code: code, Message: message}
 }
 
-// Newf es la variante con formato.
+// Newf is the formatted variant.
 func Newf(code Code, format string, args ...any) *Error {
 	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
 }
 
-// Wrap adjunta la causa interna, que nunca se serializa.
+// Wrap attaches the internal cause, which is never serialized.
 func (e *Error) Wrap(cause error) *Error {
 	e.Cause = cause
 	return e
 }
 
-// WithOp anota la operación para facilitar el diagnóstico en los logs.
+// WithOp annotates the operation to ease diagnosis in the logs.
 func (e *Error) WithOp(op string) *Error {
 	e.Op = op
 	return e
 }
 
-// WithDetail añade un detalle seguro para el cliente.
+// WithDetail adds a detail safe for the client.
 func (e *Error) WithDetail(key string, value any) *Error {
 	if e.Details == nil {
 		e.Details = make(map[string]any, 1)
@@ -88,7 +88,7 @@ func (e *Error) WithDetail(key string, value any) *Error {
 	return e
 }
 
-// Constructores habituales.
+// Common constructors.
 
 func InvalidArgument(message string) *Error {
 	return New(CodeInvalidArgument, message)
@@ -119,11 +119,11 @@ func Unavailable(message string) *Error {
 }
 
 func Internal() *Error {
-	// Mensaje deliberadamente genérico: no se filtra el detalle interno.
-	return New(CodeInternal, "error interno del servicio")
+	// Deliberately generic message: internal detail is not leaked.
+	return New(CodeInternal, "internal service error")
 }
 
-// HTTPStatus traduce el código de error a un estado HTTP.
+// HTTPStatus translates the error code to an HTTP status.
 func HTTPStatus(code Code) int {
 	switch code {
 	case CodeInvalidArgument:
@@ -159,8 +159,8 @@ func HTTPStatus(code Code) int {
 	}
 }
 
-// From convierte cualquier error en *Error. Los errores que ya son *Error se
-// devuelven tal cual; el resto se consideran internos.
+// From converts any error into *Error. Errors that are already *Error are
+// returned as-is; the rest are considered internal.
 func From(err error) *Error {
 	if err == nil {
 		return nil

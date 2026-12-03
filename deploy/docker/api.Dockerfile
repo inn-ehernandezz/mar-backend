@@ -1,15 +1,15 @@
 # syntax=docker/dockerfile:1
 
-# Imagen del servidor HTTP de MAR (cmd/api). La compilación es estática
-# (CGO_ENABLED=0) para poder ejecutarse sobre una base mínima.
+# MAR HTTP server image (cmd/api). The build is static
+# (CGO_ENABLED=0) so it can run on a minimal base.
 
-# --- etapa de compilación ---
+# --- build stage ---
 FROM golang:1.27-alpine AS build
 
 WORKDIR /src
 
-# Los ficheros de módulo se copian antes que el resto para aprovechar la caché
-# de capas: cambiar el código no invalida la descarga de dependencias.
+# The module files are copied before the rest to take advantage of layer
+# caching: changing the code does not invalidate the dependency download.
 COPY go.mod go.sum ./
 RUN go mod download
 
@@ -19,7 +19,7 @@ COPY internal ./internal
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/mar-api ./cmd/api && \
     CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/mar-worker ./cmd/worker
 
-# --- etapa de ejecución ---
+# --- runtime stage ---
 FROM alpine:3.22
 
 RUN apk add --no-cache ca-certificates && \

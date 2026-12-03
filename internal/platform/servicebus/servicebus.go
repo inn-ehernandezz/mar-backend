@@ -58,7 +58,7 @@ func (b *Bus) Consume(ctx context.Context, service *ingestion.Service, logger *s
 		messages, err := receiver.ReceiveMessages(ctx, 1, nil)
 		if err != nil {
 			if ctx.Err() == nil {
-				logger.Error("error al recibir de Service Bus", "error", err)
+				logger.Error("error receiving from Service Bus", "error", err)
 				wait(ctx)
 			}
 			continue
@@ -91,7 +91,7 @@ func handle(ctx context.Context, receiver *azservicebus.Receiver, message *azser
 					err := receiver.RenewMessageLock(lockCtx, message, nil)
 					stop()
 					if err != nil && processCtx.Err() == nil {
-						logger.Warn("se perdió el bloqueo de Service Bus", "error", err)
+						logger.Warn("the Service Bus lock was lost", "error", err)
 						cancel()
 						return
 					}
@@ -108,17 +108,17 @@ func handle(ctx context.Context, receiver *azservicebus.Receiver, message *azser
 	var err error
 	switch {
 	case processErr != nil:
-		logger.Info("entrega de ingesta pendiente de reintento", "error", processErr)
+		logger.Info("ingestion delivery pending retry", "error", processErr)
 		wait(ctx)
 		err = receiver.AbandonMessage(settleCtx, message, nil)
 	case reason != "":
-		logger.Warn("mensaje de ingesta enviado a DLQ", "reason", reason)
+		logger.Warn("ingestion message sent to DLQ", "reason", reason)
 		err = receiver.DeadLetterMessage(settleCtx, message, &azservicebus.DeadLetterOptions{Reason: &reason})
 	default:
 		err = receiver.CompleteMessage(settleCtx, message, nil)
 	}
 	if err != nil {
-		logger.Warn("no se pudo liquidar el mensaje de ingesta", "error", err)
+		logger.Warn("could not settle the ingestion message", "error", err)
 	}
 }
 

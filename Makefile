@@ -1,87 +1,89 @@
 SHELL := /bin/bash
 GO ?= go
-DOCUMENTS_COMPOSE := docker compose -f compose.yaml -f compose.documents.yaml --profile app --profile messaging --profile documents
-QUERIES_COMPOSE := $(DOCUMENTS_COMPOSE) -f compose.queries.yaml -f compose.queries.gpu.yaml
-ALL_DOCUMENT_MODELS := $(DOCUMENTS_COMPOSE) -f compose.vision.yaml
-ALL_QUERY_MODELS := $(QUERIES_COMPOSE) -f compose.vision.yaml --profile query-gpu --profile query-backup
+COMPOSE_DIR := deploy/compose
+COMPOSE := docker compose --project-directory . -f $(COMPOSE_DIR)/compose.yaml
+DOCUMENTS_COMPOSE := $(COMPOSE) -f $(COMPOSE_DIR)/compose.documents.yaml --profile app --profile messaging --profile documents
+QUERIES_COMPOSE := $(DOCUMENTS_COMPOSE) -f $(COMPOSE_DIR)/compose.queries.yaml -f $(COMPOSE_DIR)/compose.queries.gpu.yaml
+ALL_DOCUMENT_MODELS := $(DOCUMENTS_COMPOSE) -f $(COMPOSE_DIR)/compose.vision.yaml
+ALL_QUERY_MODELS := $(QUERIES_COMPOSE) -f $(COMPOSE_DIR)/compose.vision.yaml --profile query-gpu --profile query-backup
 
 .DEFAULT_GOAL := help
 
 .PHONY: help build run run-worker test race fmt vet tidy verify up up-full up-ingestion up-documents up-document-models stop-documents documents-ps documents-logs up-queries stop-queries queries-ps down ps logs image
 
-help: ## Muestra esta ayuda
+help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
 		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
 
-build: ## Compila todos los binarios
+build: ## Build all binaries
 	$(GO) build ./...
 
-run: ## Ejecuta el servidor HTTP en el host (carga .env si existe)
+run: ## Run the HTTP server on the host (loads .env when present)
 	@set -a; [ -f .env ] && . ./.env; set +a; \
 		$(GO) run ./cmd/api
 
-run-worker: ## Ejecuta el worker de ingesta en el host (carga .env si existe)
+run-worker: ## Run the ingestion worker on the host (loads .env when present)
 	@set -a; [ -f .env ] && . ./.env; set +a; \
 		$(GO) run ./cmd/worker
 
-test: ## Ejecuta todas las pruebas
+test: ## Run all tests
 	$(GO) test ./...
 
-race: ## Ejecuta las pruebas con el detector de carreras
+race: ## Run tests with the race detector
 	$(GO) test -race ./...
 
-fmt: ## Formatea el código con gofmt
+fmt: ## Format the code with gofmt
 	gofmt -w .
 
-vet: ## Analiza el código con go vet
+vet: ## Analyze the code with go vet
 	$(GO) vet ./...
 
-tidy: ## Sincroniza go.mod y go.sum
+tidy: ## Synchronize go.mod and go.sum
 	$(GO) mod tidy
 
-verify: fmt vet test ## Formatea, analiza y prueba (uso en CI)
+verify: fmt vet test ## Format, analyze and test (CI use)
 
-up: ## Levanta la infraestructura local (Qdrant + Azurite)
-	docker compose up -d
+up: ## Start the local infrastructure (Qdrant + Azurite)
+	$(COMPOSE) up -d
 
-up-full: image ## Construye y levanta la pila completa, incluido el backend Go
-	docker compose --profile app up -d
+up-full: image ## Build and start the full stack, including the Go backend
+	$(COMPOSE) --profile app up -d
 
-up-ingestion: image ## Levanta la pila completa con Service Bus y worker
-	MAR_SERVICEBUS_ENABLED=true docker compose --profile app --profile messaging up -d
+up-ingestion: image ## Start the full stack with Service Bus and the worker
+	MAR_SERVICEBUS_ENABLED=true $(COMPOSE) --profile app --profile messaging up -d
 
-up-documents: ## Levanta la fase documental con GPU para BGE-M3 y Whisper
-	bash deploy/docker/start-documents.sh all $(DOCUMENTS_COMPOSE)
+up-documents: ## Start the document phase with GPU for BGE-M3 and Whisper
+	bash deploy/scripts/start-documents.sh all $(DOCUMENTS_COMPOSE)
 
-up-document-models: ## Levanta el extractor y BGE-M3 con GPU
-	bash deploy/docker/start-documents.sh models $(DOCUMENTS_COMPOSE)
+up-document-models: ## Start the extractor and BGE-M3 with GPU
+	bash deploy/scripts/start-documents.sh models $(DOCUMENTS_COMPOSE)
 
-stop-documents: ## Detiene la fase documental conservando contenedores y datos
+stop-documents: ## Stop the document phase keeping containers and data
 	$(ALL_DOCUMENT_MODELS) stop
 
-documents-ps: ## Muestra el estado de la pila documental
+documents-ps: ## Show the status of the document stack
 	$(ALL_DOCUMENT_MODELS) ps
 
-documents-logs: ## Sigue los registros del worker, el extractor y el modelo
+documents-logs: ## Follow the logs of the worker, extractor and model
 	$(ALL_DOCUMENT_MODELS) logs -f api worker media embeddings vision
 
-up-queries: ## Levanta las consultas con GPU obligatoria por defecto
-	bash deploy/docker/start-documents.sh queries $(QUERIES_COMPOSE)
+up-queries: ## Start the query stack with GPU required by default
+	bash deploy/scripts/start-documents.sh queries $(QUERIES_COMPOSE)
 
-stop-queries: ## Detiene toda la pila de la fase 5 conservando los datos
+stop-queries: ## Stop the whole phase 5 stack keeping the data
 	$(ALL_QUERY_MODELS) stop
 
-queries-ps: ## Muestra el estado de la pila de la fase 5
+queries-ps: ## Show the status of the phase 5 stack
 	$(ALL_QUERY_MODELS) ps
 
-image: ## Construye la imagen Docker del backend
-	docker compose --profile app build api
+image: ## Build the backend Docker image
+	$(COMPOSE) --profile app build api
 
-down: ## Detiene los servicios locales
-	docker compose --profile app --profile messaging down
+down: ## Stop the local services
+	$(COMPOSE) --profile app --profile messaging down
 
-ps: ## Muestra el estado de los servicios locales
-	docker compose --profile app --profile messaging ps
+ps: ## Show the status of the local services
+	$(COMPOSE) --profile app --profile messaging ps
 
-logs: ## Sigue los registros de los servicios locales
-	docker compose --profile app --profile messaging logs -f
+logs: ## Follow the logs of the local services
+	$(COMPOSE) --profile app --profile messaging logs -f

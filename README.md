@@ -89,9 +89,9 @@ SQL Server initializes. The command retries during that window. See the
 
 `make up-queries` requires GPU startup for BGE-M3, Whisper, Qwen3-VL, Qwen3 and the
 reranker. To use CPU for every model in development, run
-`MAR_DOCUMENT_ACCELERATOR=cpu MAR_RAG_ACCELERATOR=cpu make up-queries`.
+`MAR_PROCESSING_ACCELERATOR=cpu MAR_RAG_ACCELERATOR=cpu make up-queries`.
 For a slow first model download, increase the per-service wait, for example
-with `MAR_DOCUMENT_START_TIMEOUT=1200 make up-queries`.
+with `MAR_PROCESSING_START_TIMEOUT=1200 make up-queries`.
 
 #### Try an upload and a question
 
@@ -135,8 +135,8 @@ by `printf '%s\n' "$question"` into **Body → raw → JSON**. Use
 ### Run only the API and storage in Docker
 
 ```bash
-docker compose --profile app up -d --build
-docker compose --profile app ps
+docker compose --project-directory . -f deploy/compose/compose.yaml --profile app up -d --build
+docker compose --project-directory . -f deploy/compose/compose.yaml --profile app ps
 ```
 
 This builds the Go API and starts it alongside Qdrant and Azurite. The same
@@ -145,8 +145,8 @@ is available at `http://localhost:8080`. Set `MAR_DOCKER_HTTP_PORT=18080` if
 the default port is occupied.
 
 ```bash
-docker compose --profile app logs -f api  # Follow API logs
-docker compose --profile app stop       # Stop the stack and keep its containers
+docker compose --project-directory . -f deploy/compose/compose.yaml --profile app logs -f api  # Follow API logs
+docker compose --project-directory . -f deploy/compose/compose.yaml --profile app stop       # Stop the stack and keep its containers
 ```
 
 ### Run the Go API on your machine
@@ -164,7 +164,7 @@ If port `8080` is already in use, run
 `MAR_HTTP_ADDR=127.0.0.1:18080 make run` and use port `18080` in the checks
 below. If Qdrant or Azurite is already running on the default ports, reuse
 the existing service. For example, with Qdrant already running, start only
-Azurite with `docker compose up -d azurite` before running the API.
+Azurite with `docker compose --project-directory . -f deploy/compose/compose.yaml up -d azurite` before running the API.
 
 ### Host ports
 
@@ -179,7 +179,7 @@ The full stack starts its own Qdrant and Azurite containers. Their host ports
 must be available. Docling, BGE-M3, vLLM and the emulator's SQL Server listen
 on the Compose network.
 
-Use `docker compose stop` to stop just the infrastructure. `docker compose
+Use `docker compose --project-directory . -f deploy/compose/compose.yaml stop` to stop just the infrastructure. `docker compose
 down` removes the containers. Qdrant data is kept in a named volume, while
 Azurite has no persistent volume in this setup.
 
@@ -222,11 +222,11 @@ curl -fsS --retry 30 --retry-connrefused --retry-delay 2 http://localhost:5300/h
 ```
 
 The queue `ingestion` is preconfigured locally.
-Run `docker compose --profile app --profile messaging stop` to stop the
+Run `docker compose --project-directory . -f deploy/compose/compose.yaml --profile app --profile messaging stop` to stop the
 stack and keep its containers.
 
 To run the API and worker on the host instead, start only the dependencies
-with `docker compose up -d qdrant azurite servicebus`. Add these settings to
+with `docker compose --project-directory . -f deploy/compose/compose.yaml up -d qdrant azurite servicebus`. Add these settings to
 your local `.env`, then run `make run` and `make run-worker` in separate
 terminals:
 
@@ -284,7 +284,7 @@ downloads the BGE-M3 weights and the first PDF warms up the Docling models.
 Model caches use Docker volumes. Docling and Tesseract run on CPU by default. Set `MAR_DOCLING_DEVICE=cuda` to test Docling layout and tables on a CUDA or ROCm container. Tesseract continues to use CPU. At
 startup MAR checks which GPUs Docker can access. It tries NVIDIA with
 Text Embeddings Inference (TEI), then AMD with Infinity and PyTorch ROCm.
-GPU startup is required by default. Set `MAR_DOCUMENT_ACCELERATOR=auto` to
+GPU startup is required by default. Set `MAR_PROCESSING_ACCELERATOR=auto` to
 allow a CPU fallback. All engines use the same BGE-M3 revision, CLS pooling
 and 1024-dimensional dense vectors.
 
@@ -366,7 +366,7 @@ also needs a C compiler on the host.
 make build
 make vet
 make test
-go test -count=1 -v ./internal/platform/httpapi ./internal/storage/...
+go test -count=1 -v ./internal/api ./internal/storage/...
 make race
 ```
 
@@ -385,17 +385,17 @@ Azurite and the Service Bus emulator.
 |---|---|
 | `make up-documents` | Starts the API, Go worker, Qdrant, Azurite, Service Bus and Docling. Requires GPU startup for BGE-M3 and Whisper. |
 | `make up-document-models` | Starts the media service and BGE-M3 with the same GPU requirement. |
-| `MAR_DOCUMENT_ACCELERATOR=cpu make up-documents` | Starts the full stack with BGE-M3 and Whisper on CPU. |
-| `MAR_DOCUMENT_ACCELERATOR=auto make up-documents` | Tries NVIDIA and AMD, and allows a CPU fallback. |
+| `MAR_PROCESSING_ACCELERATOR=cpu make up-documents` | Starts the full stack with BGE-M3 and Whisper on CPU. |
+| `MAR_PROCESSING_ACCELERATOR=auto make up-documents` | Tries NVIDIA and AMD, and allows a CPU fallback. |
 | `make documents-ps` | Shows the running containers, the inference image and each reported health status. |
 | `make documents-logs` | Follows the API, Go worker, extractor and model logs. |
 | `make stop-documents` | Stops the stack and keeps the containers and their data. |
 
-The same `MAR_DOCUMENT_ACCELERATOR` override works with
-`make up-document-models`. Set `MAR_DOCUMENT_START_TIMEOUT` in seconds if
+The same `MAR_PROCESSING_ACCELERATOR` override works with
+`make up-document-models`. Set `MAR_PROCESSING_START_TIMEOUT` in seconds if
 the first model download needs more than the default 600 seconds.
 On AMD, `make documents-ps` shows an image such as
-`mar-backend/embeddings-rocm:gfx1200`. The `embeddings` log shows the GPU name
+`mar-backend/embeddings-amd:gfx1200`. The `embeddings` log shows the GPU name
 and ROCm version after a successful computation on the device.
 
 To start the API and Go worker separately after starting the model services,
@@ -403,7 +403,7 @@ use the following command. Compose also starts their storage and messaging
 dependencies when needed.
 
 ```bash
-docker compose -f compose.yaml -f compose.documents.yaml \
+docker compose --project-directory . -f deploy/compose/compose.yaml -f deploy/compose/compose.documents.yaml \
   --profile app --profile messaging --profile documents up -d --build api worker
 ```
 
@@ -444,7 +444,7 @@ checkpoints.
 ```bash
 BASE=http://localhost:8080
 TENANT=demo-fallos
-phase4=(docker compose -f compose.yaml -f compose.documents.yaml \
+phase4=(docker compose --project-directory . -f deploy/compose/compose.yaml -f deploy/compose/compose.documents.yaml \
   --profile app --profile messaging --profile documents)
 
 printf 'El importe de la dieta de viaje es de 55 euros.\n' >/tmp/mar-retry.txt
@@ -540,7 +540,7 @@ emulator and run an upload through the full query stack.
 compatible NVIDIA or AMD GPU. The API connects directly to the GPU model
 servers by default. Set `MAR_RAG_ACCELERATOR=cpu` for CPU or
 `MAR_RAG_ACCELERATOR=auto` to enable CPU fallback for queries. If unset, it
-inherits `MAR_DOCUMENT_ACCELERATOR`, which defaults to `gpu`.
+inherits `MAR_PROCESSING_ACCELERATOR`, which defaults to `gpu`.
 The first startup downloads model weights. The model servers are reachable
 only on the Compose network.
 
@@ -554,8 +554,8 @@ API, worker, extractor and BGE-M3 logs. For the broker and the query models,
 run the following command in the same Docker context as startup.
 
 ```bash
-docker compose -f compose.yaml -f compose.documents.yaml -f compose.queries.yaml \
-  -f compose.queries.gpu.yaml --profile app --profile messaging --profile documents \
+docker compose --project-directory . -f deploy/compose/compose.yaml -f deploy/compose/compose.documents.yaml -f deploy/compose/compose.queries.yaml \
+  -f deploy/compose/compose.queries.gpu.yaml --profile app --profile messaging --profile documents \
   --profile query-backup --profile query-gpu logs --tail=100 \
   servicebus servicebus-db qwen3 reranker qwen3-gpu reranker-gpu
 ```

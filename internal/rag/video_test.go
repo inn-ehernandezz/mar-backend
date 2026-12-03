@@ -4,12 +4,12 @@ import (
 	"slices"
 	"testing"
 
-	"mar-backend/internal/documents"
+	"mar-backend/internal/processing"
 )
 
 func TestVideoEvidenceKeepsBothFramesAndSpeech(t *testing.T) {
 	start, later := int64(0), int64(1500)
-	hits := []documents.Result{
+	hits := []processing.Result{
 		{Section: "Lo que se oye", ContentType: "video/mp4", StartMS: &start},
 		{Section: "Lo que se oye", ContentType: "video/mp4", StartMS: &later},
 		{Section: "Lo que se ve", ContentType: "video/mp4", StartMS: &start},

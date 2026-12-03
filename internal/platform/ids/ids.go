@@ -1,4 +1,4 @@
-// Package ids genera y valida identificadores únicos.
+// Package ids generates and validates unique identifiers.
 package ids
 
 import (
@@ -6,17 +6,17 @@ import (
 	"encoding/hex"
 )
 
-// New devuelve un UUID versión 4 en formato canónico (36 caracteres).
-// Usa crypto/rand: es adecuado para identificadores expuestos a clientes
-// y para claves de fila, evitando dependencias externas.
+// New returns a version 4 UUID in canonical format (36 characters).
+// It uses crypto/rand: it is suitable for client-exposed identifiers
+// and for row keys, avoiding external dependencies.
 func New() string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		// crypto/rand solo falla si el sistema no puede aportar entropía.
-		panic("ids: no se pudo obtener entropía: " + err.Error())
+		// crypto/rand only fails if the system cannot provide entropy.
+		panic("ids: could not obtain entropy: " + err.Error())
 	}
-	b[6] = (b[6] & 0x0f) | 0x40 // versión 4
-	b[8] = (b[8] & 0x3f) | 0x80 // variante RFC 4122
+	b[6] = (b[6] & 0x0f) | 0x40 // version 4
+	b[8] = (b[8] & 0x3f) | 0x80 // RFC 4122 variant
 
 	var out [36]byte
 	hex.Encode(out[0:8], b[0:4])
@@ -31,7 +31,7 @@ func New() string {
 	return string(out[:])
 }
 
-// Valid indica si s tiene forma de UUID canónico (hexadecimal con guiones).
+// Valid reports whether s has the form of a canonical UUID (hexadecimal with hyphens).
 func Valid(s string) bool {
 	if len(s) != 36 {
 		return false

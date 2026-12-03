@@ -336,20 +336,19 @@ mar-backend/                      # raíz del monorepo
 │   ├── api/                      # binario del servidor HTTP
 │   └── worker/                   # binario de consumidores de Azure Service Bus
 ├── internal/
+│   ├── api/                      # servidor HTTP, middleware, router y respuestas
 │   ├── platform/                 # transversal, SIN lógica de negocio
 │   │   ├── config/               # carga y validación de configuración
 │   │   ├── logging/              # slog + campos de correlación
 │   │   ├── ids/                  # generación de identificadores únicos
 │   │   ├── apierr/               # taxonomía de errores y mapeo HTTP
-│   │   ├── httpapi/              # servidor, middleware, respuestas, router
+│   │   ├── accelerator/          # detección de acelerador (GPU/CPU) para los motores
+│   │   ├── storefactory/         # composición de los adaptadores de almacenamiento
+│   │   ├── servicebus/           # cliente de Azure Service Bus
 │   │   └── health/               # liveness / readiness con registro de checks
-│   ├── jobs/                     # módulo: dominio + casos de uso + puertos + adaptadores propios
-│   ├── ingestion/                # módulo: recursos, subida y encolado
-│   ├── classification/           # módulo: clasificación y enrutado de contenido
-│   ├── indexing/                 # módulo: fragmentación e indexado de embeddings
-│   ├── search/                   # módulo: recuperación y fusión de rankings (RRF)
+│   ├── ingestion/                # módulo: recursos, subida, encolado y worker documental
+│   ├── processing/               # módulo: extracción, indexado y recuperación
 │   ├── rag/                      # módulo: agente, límites, herramientas autorizadas
-│   ├── inference/                # adaptadores a motores de inferencia (+ mocks de desarrollo)
 │   └── storage/                  # adaptadores de almacenamiento que implementan puertos
 │       ├── blob/                 # Azure Blob Storage
 │       ├── table/                # Azure Table Storage
@@ -359,27 +358,23 @@ mar-backend/                      # raíz del monorepo
 │   └── events/                   # esquemas JSON de mensajes internos versionados
 ├── workers/
 │   └── media/                    # worker Python modular (documents / images / audio / video)
-│       ├── src/
-│       ├── tests/
-│       ├── pyproject.toml
-│       └── Dockerfile
-├── inference/                    # configuración de despliegue de motores (no código propio)
-│   ├── vllm/
-│   ├── nim/
-│   ├── whisper/
-│   └── flagembedding/
+│       ├── server.py
+│       ├── documents.py
+│       ├── images.py
+│       ├── video.py
+│       ├── transcription.py
+│       ├── visual_embeddings.py
+│       └── requirements.txt
 ├── deploy/
-│   ├── docker/                   # Dockerfiles de cada binario
-│   ├── compose/                  # recursos auxiliares del entorno local
-│   └── azure/                    # IaC y definiciones de despliegue
-├── tests/                        # pruebas de integración y fixtures compartidos
-├── scripts/                      # utilidades de desarrollo y operación
+│   ├── compose/                  # definiciones de Docker Compose
+│   ├── docker/                   # Dockerfiles y scripts de arranque
+│   ├── scripts/                  # scripts de arranque de los modelos
+│   └── servicebus/               # configuración del emulador de Service Bus
 ├── docs/
+│   ├── api/                      # colección Postman
 │   ├── ARCHITECTURE.md
 │   ├── ROADMAP.md
 │   └── adr/
-├── compose.yaml
-├── .env.example
 ├── .gitignore
 ├── README.md
 ├── go.mod
@@ -501,7 +496,7 @@ Objetivo: reproducir el sistema sin GPU y sin contratar recursos Azure, con sust
 | Monitores | Logs estructurados a stdout |
 | Inferencia GPU | Endpoint externo configurable **o** adaptadores mock de desarrollo |
 
-Composición prevista en `compose.yaml` (raíz del monorepo). Implementado en la
+Composición prevista en `deploy/compose/compose.yaml`. Implementado en la
 Fase 2 (perfil `app` para el backend Go):
 
 ```text
@@ -761,26 +756,26 @@ disponible.
 | `workers/media/requirements.txt` | Versiones de las dependencias de extracción usadas por el contenedor. |
 | `workers/media/test_documents.py` | Pruebas de procedencia entre páginas, celdas de CSV y documentos vacíos. |
 | `deploy/docker/media.Dockerfile` | Imagen Python de CPU con PyTorch, dependencias de Docling y los idiomas de Tesseract. |
-| `compose.documents.yaml` | Activa el flujo documental y despliega el extractor, TEI y sus volúmenes de modelos. |
-| `compose.documents.gpu.yaml` | Da acceso a TEI a la GPU NVIDIA seleccionada. |
-| `compose.documents.amd.yaml` | Configura Infinity con PyTorch ROCm y da acceso al dispositivo de cómputo y al nodo gráfico de la GPU AMD. |
-| `deploy/docker/embeddings-rocm.Dockerfile` | Instala Infinity y los paquetes de PyTorch ROCm de la arquitectura AMD detectada. |
+| `deploy/compose/compose.documents.yaml` | Activa el flujo documental y despliega el extractor, TEI y sus volúmenes de modelos. |
+| `deploy/compose/compose.documents.gpu.yaml` | Da acceso a TEI a la GPU NVIDIA seleccionada. |
+| `deploy/compose/compose.documents.amd.yaml` | Configura Infinity con PyTorch ROCm y da acceso al dispositivo de cómputo y al nodo gráfico de la GPU AMD. |
+| `deploy/docker/embeddings-amd.Dockerfile` | Instala Infinity y los paquetes de PyTorch ROCm de la arquitectura AMD detectada. |
 | `deploy/docker/start-rocm-embeddings.sh` | Ejecuta una operación real con ROCm antes de iniciar Infinity. |
-| `deploy/docker/start-documents.sh` | Detecta las GPU desde Docker, espera a que el modelo esté sano y aplica la alternativa de CPU en modo automático. |
+| `deploy/scripts/start-documents.sh` | Detecta las GPU desde Docker, espera a que el modelo esté sano y aplica la alternativa de CPU en modo automático. |
 | `Makefile` | Comandos para construir, arrancar, consultar y detener la pila documental. |
-| `internal/documents/clients.go` | Clientes del extractor y de `/v1/embeddings`, con validación de forma y dimensión de vectores. |
-| `internal/documents/configuration.go` | Conecta los adaptadores de almacenamiento e inferencia a partir de la configuración Go. |
-| `internal/documents/pipeline.go` | Checkpoints, llamadas al modelo por lotes, upserts deterministas y publicación del recurso. |
-| `internal/documents/search.go` | Recuperación semántica con aislamiento por tenant, filtro de versión y referencias de origen. |
-| `internal/documents/pipeline_test.go` | Pruebas de recuperación ante caída del modelo y de Qdrant, visibilidad, cancelación y aislamiento. |
+| `internal/processing/clients.go` | Clientes del extractor y de `/v1/embeddings`, con validación de forma y dimensión de vectores. |
+| `internal/processing/configuration.go` | Conecta los adaptadores de almacenamiento e inferencia a partir de la configuración Go. |
+| `internal/processing/pipeline.go` | Checkpoints, llamadas al modelo por lotes, upserts deterministas y publicación del recurso. |
+| `internal/processing/search.go` | Recuperación semántica con aislamiento por tenant, filtro de versión y referencias de origen. |
+| `internal/processing/pipeline_test.go` | Pruebas de recuperación ante caída del modelo y de Qdrant, visibilidad, cancelación y aislamiento. |
 | `internal/ingestion/ingestion.go` | Selecciona trabajos documentales al subir e incorpora el reindexado de originales existentes. |
 | `internal/ingestion/worker.go` | Enruta el trabajo al flujo correspondiente y recupera entregas e intentos interrumpidos. |
-| `internal/ingestion/document_worker.go` | Controla etapas, progreso, reserva, publicación, cancelación y reintentos documentales. |
+| `internal/ingestion/index_worker.go` | Controla etapas, progreso, reserva, publicación, cancelación y reintentos documentales. |
 | `internal/platform/servicebus/servicebus.go` | Renueva el bloqueo del mensaje durante el trabajo y aplica su liquidación según el resultado. |
 | `internal/platform/config/config.go` | Valida la activación, URLs, revisión del modelo y dimensión esperada. |
-| `internal/platform/httpapi/documents.go` | Implementa búsqueda y reindexado con validación de peticiones. |
-| `internal/platform/httpapi/router.go`, `router_test.go` | Registra los endpoints y conserva la prueba de ruta pendiente sobre `/v1/queries`. |
-| `internal/platform/httpapi/ingestion.go` | Expone tipo de trabajo, etapa de error y versión de índice. Comparte la validación de idempotencia. |
+| `internal/api/documents.go` | Implementa búsqueda y reindexado con validación de peticiones. |
+| `internal/api/router.go`, `router_test.go` | Registra los endpoints y conserva la prueba de ruta pendiente sobre `/v1/queries`. |
+| `internal/api/ingestion.go` | Expone tipo de trabajo, etapa de error y versión de índice. Comparte la validación de idempotencia. |
 | `cmd/api/main.go`, `cmd/api/deps.go` | Conectan la búsqueda con la API y preparan el índice de versión en Qdrant. |
 | `cmd/worker/main.go` | Conecta el flujo documental con el worker Go y su cliente de Qdrant. |
 | `internal/storage/job.go`, `resource.go`, `table/table.go` | Persisten la etapa de error, el inicio de publicación y la versión de índice. Admiten filas de fases anteriores. |
@@ -814,7 +809,7 @@ Endpoints previstos, con su estado real en la implementación. **Los endpoints n
 | `POST` | `/v1/jobs/{id}/cancel` | Cancelación de un trabajo | Implementado |
 | `POST` | `/v1/resources/{id}/index` | Indexar un original ya almacenado | Implementado |
 | `POST` | `/v1/search` | Búsqueda semántica directa | Implementado |
-| `POST` | `/v1/queries` | Consulta con Agentic RAG | Fase 5 |
+| `POST` | `/v1/queries` | Consulta con Agentic RAG | Implementado |
 
 Convenciones transversales: JSON, `X-Request-ID` de entrada y salida, `tenant_id` obligatorio, errores con el mismo esquema (`code`, `message`, `details`, `request_id`), límites de tamaño de petición y de cuerpo, timeouts explícitos.
 

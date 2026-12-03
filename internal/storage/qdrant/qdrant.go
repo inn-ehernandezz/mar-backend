@@ -1,6 +1,6 @@
-// Package qdrant implementa el puerto storage.VectorStore sobre Qdrant usando
-// el cliente oficial de Go (gRPC). Toda la dependencia del SDK queda confinada
-// en este paquete: el resto del código solo conoce internal/storage.
+// Package qdrant implements the storage.VectorStore port over Qdrant using
+// the official Go client (gRPC). All the SDK dependency stays confined
+// to this package: the rest of the code only knows about internal/storage.
 package qdrant
 
 import (
@@ -19,35 +19,35 @@ import (
 	"mar-backend/internal/storage"
 )
 
-// defaultPort es el puerto gRPC por defecto de Qdrant.
+// defaultPort is the default gRPC port of Qdrant.
 const defaultPort = 6334
 
-// upsertChunk acota el número de puntos por operación de escritura.
+// upsertChunk bounds the number of points per write operation.
 const upsertChunk = 128
 
-// Config agrupa los parámetros de conexión del adaptador.
+// Config groups the connection parameters of the adapter.
 type Config struct {
-	// URL admite "host", "host:puerto" o "esquema://host:puerto".
+	// URL accepts "host", "host:port" or "scheme://host:port".
 	URL            string
 	APIKey         string
 	UseTLS         bool
 	RequestTimeout time.Duration
-	// PoolSize es el número de conexiones gRPC. 0 usa una única conexión.
+	// PoolSize is the number of gRPC connections. 0 uses a single connection.
 	PoolSize uint
 }
 
-// Store es el adaptador de Qdrant.
+// Store is the Qdrant adapter.
 type Store struct {
 	client     *qdr.Client
 	reqTimeout time.Duration
 }
 
-// Compila la comprobación de que el adaptador cumple el puerto.
+// Compile-time check that the adapter satisfies the port.
 var _ storage.VectorStore = (*Store)(nil)
 
-// New crea el cliente de Qdrant. No bloquea: la conexión gRPC es perezosa, de
-// modo que un Qdrant no disponible no impide arrancar el servicio; la
-// disponibilidad se refleja en el health check.
+// New creates the Qdrant client. It does not block: the gRPC connection is
+// lazy, so an unavailable Qdrant does not prevent the service from starting;
+// availability is reflected in the health check.
 func New(cfg Config) (*Store, error) {
 	host, port, tlsFromURL, err := parseEndpoint(cfg.URL)
 	if err != nil {
@@ -64,12 +64,12 @@ func New(cfg Config) (*Store, error) {
 		Port:   port,
 		APIKey: cfg.APIKey,
 		UseTLS: cfg.UseTLS || tlsFromURL,
-		// Una sola conexión evita repartir peticiones entre varias conexiones
-		// sin necesidad en el entorno actual.
+		// A single connection avoids spreading requests across several
+		// connections unnecessarily in the current environment.
 		PoolSize: pool,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("qdrant: crear cliente: %w", err)
+		return nil, fmt.Errorf("qdrant: create client: %w", err)
 	}
 
 	reqTimeout := cfg.RequestTimeout
@@ -80,12 +80,12 @@ func New(cfg Config) (*Store, error) {
 	return &Store{client: client, reqTimeout: reqTimeout}, nil
 }
 
-// Close libera las conexiones del cliente.
+// Close releases the client connections.
 func (s *Store) Close() error {
 	return s.client.Close()
 }
 
-// Ping comprueba la disponibilidad del servidor.
+// Ping checks the availability of the server.
 func (s *Store) Ping(ctx context.Context) error {
 	c, cancel := s.withTimeout(ctx)
 	defer cancel()
@@ -96,9 +96,10 @@ func (s *Store) Ping(ctx context.Context) error {
 	return nil
 }
 
-// EnsureCollection crea la colección de forma idempotente. Si ya existe,
-// valida que su esquema coincida con el configurado; si no coincide devuelve
-// storage.ErrIncompatibleCollection sin modificar ni eliminar nada.
+// EnsureCollection creates the collection idempotently. If it already exists,
+// it validates that its schema matches the configured one; if it does not
+// match it returns storage.ErrIncompatibleCollection without modifying or
+// deleting anything.
 func (s *Store) EnsureCollection(ctx context.Context, spec storage.CollectionSpec) (storage.CollectionInfo, error) {
 	if err := validateSpec(spec); err != nil {
 		return storage.CollectionInfo{}, err
@@ -129,8 +130,8 @@ func (s *Store) EnsureCollection(ctx context.Context, spec storage.CollectionSpe
 	return toCollectionInfo(spec.Name, raw), nil
 }
 
-// Upsert inserta o actualiza puntos por lotes. Es idempotente siempre que los
-// identificadores sean deterministas.
+// Upsert inserts or updates points in batches. It is idempotent as long as the
+// identifiers are deterministic.
 func (s *Store) Upsert(ctx context.Context, collection string, points []storage.VectorPoint) error {
 	if err := requireCollection(collection); err != nil {
 		return err
@@ -159,13 +160,13 @@ func (s *Store) Upsert(ctx context.Context, collection string, points []storage.
 		})
 		cancel()
 		if err != nil {
-			return fmt.Errorf("qdrant: upsert en %q: %w", collection, err)
+			return fmt.Errorf("qdrant: upsert into %q: %w", collection, err)
 		}
 	}
 	return nil
 }
 
-// Get recupera puntos por identificador.
+// Get retrieves points by identifier.
 func (s *Store) Get(ctx context.Context, collection string, ids []string) ([]storage.VectorPoint, error) {
 	if err := requireCollection(collection); err != nil {
 		return nil, err
@@ -193,7 +194,7 @@ func (s *Store) Get(ctx context.Context, collection string, ids []string) ([]sto
 		WithVectors:    qdr.NewWithVectors(true),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("qdrant: get en %q: %w", collection, err)
+		return nil, fmt.Errorf("qdrant: get in %q: %w", collection, err)
 	}
 
 	points := make([]storage.VectorPoint, 0, len(found))
@@ -203,14 +204,14 @@ func (s *Store) Get(ctx context.Context, collection string, ids []string) ([]sto
 	return points, nil
 }
 
-// Search devuelve los puntos más similares al vector de consulta. El filtro de
-// aislamiento por tenant es responsabilidad de quien llama.
+// Search returns the points most similar to the query vector. The tenant
+// isolation filter is the caller's responsibility.
 func (s *Store) Search(ctx context.Context, collection string, query storage.SearchQuery) ([]storage.ScoredPoint, error) {
 	if err := requireCollection(collection); err != nil {
 		return nil, err
 	}
 	if len(query.Vector) == 0 {
-		return nil, fmt.Errorf("%w: vector de consulta vacío", storage.ErrInvalidArgument)
+		return nil, fmt.Errorf("%w: empty query vector", storage.ErrInvalidArgument)
 	}
 
 	limit := query.Limit
@@ -237,7 +238,7 @@ func (s *Store) Search(ctx context.Context, collection string, query storage.Sea
 
 	hits, err := s.client.Query(c, req)
 	if err != nil {
-		return nil, fmt.Errorf("qdrant: búsqueda en %q: %w", collection, err)
+		return nil, fmt.Errorf("qdrant: search in %q: %w", collection, err)
 	}
 
 	results := make([]storage.ScoredPoint, 0, len(hits))
@@ -251,7 +252,7 @@ func (s *Store) Search(ctx context.Context, collection string, query storage.Sea
 	return results, nil
 }
 
-// DeleteByIDs elimina puntos por identificador.
+// DeleteByIDs deletes points by identifier.
 func (s *Store) DeleteByIDs(ctx context.Context, collection string, ids []string) error {
 	if err := requireCollection(collection); err != nil {
 		return err
@@ -277,15 +278,15 @@ func (s *Store) DeleteByIDs(ctx context.Context, collection string, ids []string
 		Points:         qdr.NewPointsSelectorIDs(pbIDs),
 		Wait:           qdr.PtrOf(true),
 	}); err != nil {
-		return fmt.Errorf("qdrant: borrado por id en %q: %w", collection, err)
+		return fmt.Errorf("qdrant: delete by id in %q: %w", collection, err)
 	}
 	return nil
 }
 
-// DeleteByFilter elimina los puntos que cumplen el filtro. Devuelve cuántos
-// puntos coincidían. Qdrant no devuelve el número de eliminados, por lo que se
-// cuenta antes de borrar (puede haber una carrera mínima con escrituras
-// concurrentes).
+// DeleteByFilter deletes the points that match the filter. It returns how many
+// points matched. Qdrant does not return the number deleted, so it is
+// counted before deleting (there may be a minimal race with concurrent
+// writes).
 func (s *Store) DeleteByFilter(ctx context.Context, collection string, filter storage.Filter) (uint64, error) {
 	if err := requireCollection(collection); err != nil {
 		return 0, err
@@ -307,12 +308,12 @@ func (s *Store) DeleteByFilter(ctx context.Context, collection string, filter st
 		Points:         qdr.NewPointsSelectorFilter(toFilter(filter)),
 		Wait:           qdr.PtrOf(true),
 	}); err != nil {
-		return 0, fmt.Errorf("qdrant: borrado por filtro en %q: %w", collection, err)
+		return 0, fmt.Errorf("qdrant: delete by filter in %q: %w", collection, err)
 	}
 	return affected, nil
 }
 
-// Scroll enumera puntos de forma paginada.
+// Scroll enumerates points in a paginated way.
 func (s *Store) Scroll(ctx context.Context, collection string, query storage.ScrollQuery) (storage.ScrollResult, error) {
 	if err := requireCollection(collection); err != nil {
 		return storage.ScrollResult{}, err
@@ -344,7 +345,7 @@ func (s *Store) Scroll(ctx context.Context, collection string, query storage.Scr
 
 	points, next, err := s.client.ScrollAndOffset(c, req)
 	if err != nil {
-		return storage.ScrollResult{}, fmt.Errorf("qdrant: scroll en %q: %w", collection, err)
+		return storage.ScrollResult{}, fmt.Errorf("qdrant: scroll in %q: %w", collection, err)
 	}
 
 	result := storage.ScrollResult{Points: make([]storage.VectorPoint, 0, len(points))}
@@ -357,7 +358,7 @@ func (s *Store) Scroll(ctx context.Context, collection string, query storage.Scr
 	return result, nil
 }
 
-// Count cuenta los puntos que cumplen el filtro.
+// Count counts the points that match the filter.
 func (s *Store) Count(ctx context.Context, collection string, filter *storage.Filter) (uint64, error) {
 	if err := requireCollection(collection); err != nil {
 		return 0, err
@@ -376,12 +377,12 @@ func (s *Store) Count(ctx context.Context, collection string, filter *storage.Fi
 
 	total, err := s.client.Count(c, req)
 	if err != nil {
-		return 0, fmt.Errorf("qdrant: contar en %q: %w", collection, err)
+		return 0, fmt.Errorf("qdrant: count in %q: %w", collection, err)
 	}
 	return total, nil
 }
 
-// --- internos ---
+// --- internals ---
 
 func (s *Store) withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
 	if s.reqTimeout <= 0 {
@@ -390,7 +391,8 @@ func (s *Store) withTimeout(ctx context.Context) (context.Context, context.Cance
 	return context.WithTimeout(ctx, s.reqTimeout)
 }
 
-// getCollection devuelve la configuración de la colección y si existe.
+// getCollection returns the configuration of the collection and whether it
+// exists.
 func (s *Store) getCollection(ctx context.Context, name string) (*qdr.CollectionInfo, bool, error) {
 	c, cancel := s.withTimeout(ctx)
 	defer cancel()
@@ -400,7 +402,7 @@ func (s *Store) getCollection(ctx context.Context, name string) (*qdr.Collection
 		if status.Code(err) == codes.NotFound {
 			return nil, false, nil
 		}
-		return nil, false, fmt.Errorf("qdrant: obtener colección %q: %w", name, err)
+		return nil, false, fmt.Errorf("qdrant: get collection %q: %w", name, err)
 	}
 	return info, true, nil
 }
@@ -408,7 +410,7 @@ func (s *Store) getCollection(ctx context.Context, name string) (*qdr.Collection
 func (s *Store) createCollection(ctx context.Context, spec storage.CollectionSpec) error {
 	var vectorsConfig *qdr.VectorsConfig
 	if vp, ok := spec.Vectors[""]; ok && len(spec.Vectors) == 1 {
-		// Vector único sin nombre (vector por defecto de la colección).
+		// Single unnamed vector (the collection's default vector).
 		vectorsConfig = qdr.NewVectorsConfig(toVectorParams(vp))
 	} else {
 		named := make(map[string]*qdr.VectorParams, len(spec.Vectors))
@@ -425,13 +427,13 @@ func (s *Store) createCollection(ctx context.Context, spec storage.CollectionSpe
 		CollectionName: spec.Name,
 		VectorsConfig:  vectorsConfig,
 	}); err != nil {
-		return fmt.Errorf("qdrant: crear colección %q: %w", spec.Name, err)
+		return fmt.Errorf("qdrant: create collection %q: %w", spec.Name, err)
 	}
 	return nil
 }
 
-// ensureIndexes crea los índices de payload que falten. Es idempotente: se
-// consulta el esquema actual antes de crear cada índice.
+// ensureIndexes creates the payload indexes that are missing. It is
+// idempotent: the current schema is queried before creating each index.
 func (s *Store) ensureIndexes(ctx context.Context, spec storage.CollectionSpec, raw *qdr.CollectionInfo) error {
 	if len(spec.Indexes) == 0 {
 		return nil
@@ -454,7 +456,7 @@ func (s *Store) ensureIndexes(ctx context.Context, spec storage.CollectionSpec, 
 		})
 		cancel()
 		if err != nil {
-			return fmt.Errorf("qdrant: crear índice de payload %q en %q: %w", idx.Field, spec.Name, err)
+			return fmt.Errorf("qdrant: create payload index %q in %q: %w", idx.Field, spec.Name, err)
 		}
 	}
 	return nil
@@ -462,21 +464,22 @@ func (s *Store) ensureIndexes(ctx context.Context, spec storage.CollectionSpec, 
 
 func validateSpec(spec storage.CollectionSpec) error {
 	if strings.TrimSpace(spec.Name) == "" {
-		return fmt.Errorf("%w: nombre de colección vacío", storage.ErrInvalidArgument)
+		return fmt.Errorf("%w: empty collection name", storage.ErrInvalidArgument)
 	}
 	if len(spec.Vectors) == 0 {
-		return fmt.Errorf("%w: la colección %q no define vectores", storage.ErrInvalidArgument, spec.Name)
+		return fmt.Errorf("%w: collection %q does not define vectors", storage.ErrInvalidArgument, spec.Name)
 	}
 	for name, vp := range spec.Vectors {
 		if vp.Size == 0 {
-			return fmt.Errorf("%w: el vector %q de %q no define dimensión",
+			return fmt.Errorf("%w: vector %q of %q does not define a dimension",
 				storage.ErrInvalidArgument, displayVectorName(name), spec.Name)
 		}
 	}
 	return nil
 }
 
-// checkCompatible compara el esquema esperado con el real sin modificar nada.
+// checkCompatible compares the expected schema with the actual one without
+// modifying anything.
 func checkCompatible(spec storage.CollectionSpec, raw *qdr.CollectionInfo) error {
 	actual := toCollectionInfo(spec.Name, raw)
 
@@ -484,25 +487,25 @@ func checkCompatible(spec storage.CollectionSpec, raw *qdr.CollectionInfo) error
 	for name, want := range spec.Vectors {
 		gotSize, ok := actual.VectorSizes[name]
 		if !ok {
-			problems = append(problems, fmt.Sprintf("falta el vector %q", displayVectorName(name)))
+			problems = append(problems, fmt.Sprintf("missing vector %q", displayVectorName(name)))
 			continue
 		}
 		if gotSize != want.Size {
 			problems = append(problems, fmt.Sprintf(
-				"el vector %q tiene dimensión %d y se esperaba %d",
+				"vector %q has dimension %d and %d was expected",
 				displayVectorName(name), gotSize, want.Size))
 		}
 		if want.Distance != storage.DistanceUnspecified {
 			if gotDist, ok := actual.VectorDistances[name]; ok && gotDist != want.Distance {
 				problems = append(problems, fmt.Sprintf(
-					"el vector %q usa distancia %s y se esperaba %s",
+					"vector %q uses distance %s and %s was expected",
 					displayVectorName(name), distanceName(gotDist), distanceName(want.Distance)))
 			}
 		}
 	}
 
 	if len(problems) > 0 {
-		return fmt.Errorf("%w: colección %q: %s. No se modifica ni se elimina; revise la configuración o reindexe en una colección nueva",
+		return fmt.Errorf("%w: collection %q: %s. It is not modified or deleted; check the configuration or reindex into a new collection",
 			storage.ErrIncompatibleCollection, spec.Name, strings.Join(problems, "; "))
 	}
 	return nil
@@ -576,7 +579,7 @@ func distanceName(d storage.Distance) string {
 	case storage.DistanceManhattan:
 		return "manhattan"
 	default:
-		return "desconocida"
+		return "unknown"
 	}
 }
 
@@ -679,7 +682,7 @@ func pointIDString(id *qdr.PointId) string {
 func toPointID(raw string) (*qdr.PointId, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return nil, fmt.Errorf("%w: identificador de punto vacío", storage.ErrInvalidArgument)
+		return nil, fmt.Errorf("%w: empty point id", storage.ErrInvalidArgument)
 	}
 	if num, err := strconv.ParseUint(raw, 10, 64); err == nil {
 		return qdr.NewIDNum(num), nil
@@ -687,20 +690,20 @@ func toPointID(raw string) (*qdr.PointId, error) {
 	if isUUID(raw) {
 		return qdr.NewID(raw), nil
 	}
-	return nil, fmt.Errorf("%w: identificador de punto %q no es un UUID ni un entero sin signo",
+	return nil, fmt.Errorf("%w: point id %q is not a UUID nor an unsigned integer",
 		storage.ErrInvalidArgument, raw)
 }
 
 func requireCollection(collection string) error {
 	if strings.TrimSpace(collection) == "" {
-		return fmt.Errorf("%w: nombre de colección vacío", storage.ErrInvalidArgument)
+		return fmt.Errorf("%w: empty collection name", storage.ErrInvalidArgument)
 	}
 	return nil
 }
 
 func displayVectorName(name string) string {
 	if name == "" {
-		return "(por defecto)"
+		return "(default)"
 	}
 	return name
 }
@@ -737,28 +740,28 @@ func isHexDigit(r rune) bool {
 	}
 }
 
-// parseEndpoint admite "host", "host:puerto" o "esquema://host:puerto".
+// parseEndpoint accepts "host", "host:port" or "scheme://host:port".
 func parseEndpoint(raw string) (host string, port int, useTLS bool, err error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return "", 0, false, fmt.Errorf("%w: MAR_QDRANT_URL vacío", storage.ErrInvalidArgument)
+		return "", 0, false, fmt.Errorf("%w: MAR_QDRANT_URL empty", storage.ErrInvalidArgument)
 	}
 
 	if strings.Contains(raw, "://") {
 		u, perr := url.Parse(raw)
 		if perr != nil {
-			return "", 0, false, fmt.Errorf("%w: URL de Qdrant inválida %q: %v",
+			return "", 0, false, fmt.Errorf("%w: invalid Qdrant URL %q: %v",
 				storage.ErrInvalidArgument, raw, perr)
 		}
 		if u.Hostname() == "" {
-			return "", 0, false, fmt.Errorf("%w: URL de Qdrant sin host %q",
+			return "", 0, false, fmt.Errorf("%w: Qdrant URL without host %q",
 				storage.ErrInvalidArgument, raw)
 		}
 		port = defaultPort
 		if p := u.Port(); p != "" {
 			n, aerr := strconv.Atoi(p)
 			if aerr != nil {
-				return "", 0, false, fmt.Errorf("%w: puerto de Qdrant inválido %q",
+				return "", 0, false, fmt.Errorf("%w: invalid Qdrant port %q",
 					storage.ErrInvalidArgument, p)
 			}
 			port = n
@@ -769,7 +772,7 @@ func parseEndpoint(raw string) (host string, port int, useTLS bool, err error) {
 	if h, p, serr := net.SplitHostPort(raw); serr == nil {
 		n, aerr := strconv.Atoi(p)
 		if aerr != nil {
-			return "", 0, false, fmt.Errorf("%w: puerto de Qdrant inválido %q",
+			return "", 0, false, fmt.Errorf("%w: invalid Qdrant port %q",
 				storage.ErrInvalidArgument, p)
 		}
 		return h, n, false, nil

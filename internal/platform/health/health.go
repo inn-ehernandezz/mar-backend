@@ -1,6 +1,6 @@
-// Package health implementa sondas de vida y disponibilidad con un registro
-// de comprobaciones. No depende del framework HTTP: produce un informe que la
-// capa de transporte serializa.
+// Package health implements liveness and readiness probes with a registry
+// of checks. It does not depend on the HTTP framework: it produces a report
+// that the transport layer serializes.
 package health
 
 import (
@@ -9,32 +9,32 @@ import (
 	"time"
 )
 
-// Estados posibles de una sonda o de una comprobación.
+// Possible states of a probe or a check.
 const (
 	StatusOK       = "ok"
 	StatusDegraded = "degraded"
 )
 
-// Check es una comprobación de disponibilidad con nombre.
+// Check is a named availability check.
 type Check struct {
 	Name string
 	Fn   func(ctx context.Context) error
 }
 
-// CheckResult es el resultado de una comprobación individual.
+// CheckResult is the result of an individual check.
 type CheckResult struct {
 	Status    string `json:"status"`
 	LatencyMS int64  `json:"latency_ms"`
 	Error     string `json:"error,omitempty"`
 }
 
-// Report es el informe agregado de disponibilidad.
+// Report is the aggregated availability report.
 type Report struct {
 	Status string                 `json:"status"`
 	Checks map[string]CheckResult `json:"checks"`
 }
 
-// Registry agrupa comprobaciones y las ejecuta con un tiempo límite común.
+// Registry groups checks and runs them with a common timeout.
 type Registry struct {
 	timeout time.Duration
 
@@ -42,8 +42,8 @@ type Registry struct {
 	checks []Check
 }
 
-// NewRegistry crea un registro. timeout acota la ejecución del conjunto; si no
-// es positivo se aplica un valor por defecto.
+// NewRegistry creates a registry. timeout bounds the execution of the set; if
+// it is not positive, a default value is applied.
 func NewRegistry(timeout time.Duration) *Registry {
 	if timeout <= 0 {
 		timeout = 5 * time.Second
@@ -51,17 +51,17 @@ func NewRegistry(timeout time.Duration) *Registry {
 	return &Registry{timeout: timeout}
 }
 
-// Register añade comprobaciones al registro. Es seguro llamarlo antes de
-// exponer el servidor; usar durante el servicio requiere sincronización.
+// Register adds checks to the registry. It is safe to call before
+// exposing the server; using it during service requires synchronization.
 func (r *Registry) Register(checks ...Check) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.checks = append(r.checks, checks...)
 }
 
-// Report ejecuta las comprobaciones registradas y agrega el resultado.
-// Se ejecutan en paralelo y el conjunto se acota con el timeout del registro.
-// Una comprobación que supera el límite se marca como degradada.
+// Report runs the registered checks and aggregates the result.
+// They are executed in parallel and the set is bounded by the registry timeout.
+// A check that exceeds the limit is marked as degraded.
 func (r *Registry) Report(ctx context.Context) Report {
 	r.mu.RLock()
 	checks := make([]Check, len(r.checks))

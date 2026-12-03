@@ -10,8 +10,8 @@ import (
 	"io"
 	"time"
 
-	"mar-backend/internal/documents"
 	"mar-backend/internal/platform/ids"
+	"mar-backend/internal/processing"
 	"mar-backend/internal/storage"
 )
 
@@ -20,16 +20,16 @@ const documentJobType = "document_indexing"
 const transcriptJobType = "transcript_indexing"
 const imageJobType = "image_indexing"
 
-var ErrUnsupportedIndexType = errors.New("formato no admitido para indexado")
+var ErrUnsupportedIndexType = errors.New("unsupported format for indexing")
 
 type Service struct {
-	Objects          storage.ObjectStore
-	Resources        storage.ResourceRepository
-	Jobs             storage.IngestionJobs
-	RawContainer     string
-	WakeRelay        func()
-	DocumentsEnabled bool
-	Documents        *documents.Pipeline
+	Objects           storage.ObjectStore
+	Resources         storage.ResourceRepository
+	Jobs              storage.IngestionJobs
+	RawContainer      string
+	WakeRelay         func()
+	ProcessingEnabled bool
+	Processing        *processing.Pipeline
 }
 
 type Upload struct {
@@ -95,7 +95,7 @@ func (s *Service) Submit(ctx context.Context, upload Upload) (storage.Job, error
 	}
 
 	kind := jobType
-	if s.DocumentsEnabled {
+	if s.ProcessingEnabled {
 		if indexType := indexingJobType(resource.ContentType); indexType != "" {
 			kind = indexType
 		}
@@ -127,13 +127,13 @@ func (s *Service) Index(ctx context.Context, tenant, resourceID, key, requestID 
 }
 
 func indexingJobType(contentType string) string {
-	if documents.MediaPipeline(contentType) != "" {
+	if processing.MediaPipeline(contentType) != "" {
 		return transcriptJobType
 	}
-	if documents.SupportedImage(contentType) {
+	if processing.SupportedImage(contentType) {
 		return imageJobType
 	}
-	if documents.Supported(contentType) {
+	if processing.Supported(contentType) {
 		return documentJobType
 	}
 	return ""
@@ -145,7 +145,7 @@ func (s *Service) queueResource(ctx context.Context, resource storage.Resource, 
 		Status: storage.JobQueued, Stage: "queued", RequestID: requestID,
 	}
 	if kind == transcriptJobType {
-		job.Pipeline = documents.MediaPipeline(resource.ContentType)
+		job.Pipeline = processing.MediaPipeline(resource.ContentType)
 	} else if kind == imageJobType {
 		job.Pipeline = "image"
 	}

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"mar-backend/internal/documents"
+	"mar-backend/internal/processing"
 )
 
 func TestAnswerRequiresSourcesWithVerifiedQuotes(t *testing.T) {
@@ -15,19 +15,19 @@ func TestAnswerRequiresSourcesWithVerifiedQuotes(t *testing.T) {
 	for _, tc := range []struct {
 		name, content, status string
 	}{
-		{"sin evidencia", `{"answer":"","source_ids":[]}`, "insufficient_evidence"},
-		{"fuente inventada", `{"answer":"Dato inventado","source_ids":[1,9]}`, "insufficient_evidence"},
-		{"sin referencias", `{"answer":"Dato sin fuente","source_ids":[]}`, "insufficient_evidence"},
-		{"fuente recuperada", `{"answer":"Respuesta","source_ids":[1]}`, "answered"},
-		{"objeto JSON en bloque", "```json\n{\"answer\":\"Respuesta\",\"source_ids\":[1]}\n```", "answered"},
+		{"no evidence", `{"answer":"","source_ids":[]}`, "insufficient_evidence"},
+		{"invented source", `{"answer":"Dato inventado","source_ids":[1,9]}`, "insufficient_evidence"},
+		{"no references", `{"answer":"Dato sin fuente","source_ids":[]}`, "insufficient_evidence"},
+		{"recovered source", `{"answer":"Respuesta","source_ids":[1]}`, "answered"},
+		{"JSON object in a code block", "```json\n{\"answer\":\"Respuesta\",\"source_ids\":[1]}\n```", "answered"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := answerFromEvidence(tc.content, allowed)
 			if err != nil || got.Status != tc.status {
-				t.Fatalf("respuesta %+v, error %v", got, err)
+				t.Fatalf("response %+v, error %v", got, err)
 			}
 			if tc.status == "insufficient_evidence" && (len(got.Sources) != 0 || got.Answer != insufficient().Answer) {
-				t.Fatalf("se devolvió información sin fuente: %+v", got)
+				t.Fatalf("information was returned without a source: %+v", got)
 			}
 		})
 	}
@@ -42,20 +42,20 @@ func TestSelectQuotesRequiresExactTextFromTheNamedSource(t *testing.T) {
 		name, content string
 		count         int
 	}{
-		{"cita literal", `{"quotes":[{"source_id":1,"quote":"El sábado abre a las 10:00."}]}`, 1},
-		{"acción cambiada", `{"quotes":[{"source_id":1,"quote":"El sábado cierra a las 10:00."}]}`, 0},
-		{"fuente equivocada", `{"quotes":[{"source_id":2,"quote":"El sábado abre a las 10:00."}]}`, 0},
-		{"fuente desconocida", `{"quotes":[{"source_id":3,"quote":"El sábado abre a las 10:00."}]}`, 0},
-		{"cita vacía", `{"quotes":[{"source_id":1,"quote":" "}]}`, 0},
-		{"sin evidencia", `{"quotes":[]}`, 0},
+		{"literal quote", `{"quotes":[{"source_id":1,"quote":"El sábado abre a las 10:00."}]}`, 1},
+		{"changed action", `{"quotes":[{"source_id":1,"quote":"El sábado cierra a las 10:00."}]}`, 0},
+		{"wrong source", `{"quotes":[{"source_id":2,"quote":"El sábado abre a las 10:00."}]}`, 0},
+		{"unknown source", `{"quotes":[{"source_id":3,"quote":"El sábado abre a las 10:00."}]}`, 0},
+		{"empty quote", `{"quotes":[{"source_id":1,"quote":" "}]}`, 0},
+		{"no evidence", `{"quotes":[]}`, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := session.selectQuotes(tc.content)
 			if err != nil || len(got) != tc.count {
-				t.Fatalf("se recibieron %d citas, error %v", len(got), err)
+				t.Fatalf("received %d quotes, error %v", len(got), err)
 			}
 			if tc.count > 0 && got[0].Text != session.sources[0].Text {
-				t.Fatalf("se perdió el contexto de la cita: %q", got[0].Text)
+				t.Fatalf("quote context was lost: %q", got[0].Text)
 			}
 		})
 	}
@@ -73,14 +73,14 @@ func TestRankQuotedSentencesUsesTheOriginalQuestionAndKeepsProvenance(t *testing
 	const answer = "Habría que volver a pedir los archivos originales."
 	service := Service{Ranker: testRanker(func(query string, texts []string) ([]int, error) {
 		if query != question || !slices.Equal(texts, []string{opening, answer}) {
-			t.Fatalf("entrada al reranker %q, %q", query, texts)
+			t.Fatalf("reranker input %q, %q", query, texts)
 		}
 		return []int{1}, nil
 	})}
 
 	got, err := service.rankQuotedSentences(t.Context(), question, []passageQuote{{ID: 6, Text: opening + " " + answer}})
 	if err != nil || !slices.Equal(got, []passageQuote{{ID: 6, Text: answer}}) {
-		t.Fatalf("citas %v, error %v", got, err)
+		t.Fatalf("quotes %v, error %v", got, err)
 	}
 }
 
@@ -120,9 +120,9 @@ func TestRejectsIncompleteAnswerWithAValidCitation(t *testing.T) {
 	}
 }
 
-type testSearcher []documents.Result
+type testSearcher []processing.Result
 
-func (s testSearcher) Search(context.Context, string, string, string, int) ([]documents.Result, error) {
+func (s testSearcher) Search(context.Context, string, string, string, int) ([]processing.Result, error) {
 	return s, nil
 }
 

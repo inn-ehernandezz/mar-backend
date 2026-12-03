@@ -1,9 +1,8 @@
 package storage
 
-// Nombres de los campos de payload almacenados junto a cada vector. Se
-// mantienen estables porque forman parte del contrato del índice: cambiar un
-// nombre obliga a reindexar. El esquema está versionado mediante
-// PayloadSchemaVersion.
+// Names of the payload fields stored alongside each vector. They are kept
+// stable because they are part of the index contract: changing a name forces a
+// reindex. The schema is versioned via PayloadSchemaVersion.
 const (
 	FieldTenantID         = "tenant_id"
 	FieldResourceID       = "resource_id"
@@ -14,8 +13,8 @@ const (
 	FieldDerivedBlobPath  = "derived_blob_path"
 	FieldPageNumber       = "page_number"
 	FieldSection          = "section"
-	FieldTimestampStart   = "timestamp_start" // Milisegundos desde el comienzo del original.
-	FieldTimestampEnd     = "timestamp_end"   // Milisegundos desde el comienzo del original.
+	FieldTimestampStart   = "timestamp_start" // Milliseconds from the start of the original.
+	FieldTimestampEnd     = "timestamp_end"   // Milliseconds from the start of the original.
 	FieldModelName        = "model_name"
 	FieldModelVersion     = "model_version"
 	FieldIndexVersion     = "index_version"
@@ -23,6 +22,6 @@ const (
 	FieldSchemaVersion    = "schema_version"
 )
 
-// PayloadSchemaVersion es la versión del esquema de payload. Todo punto
-// indexado debe incluir este campo para poder migrar el esquema en el futuro.
+// PayloadSchemaVersion is the payload schema version. Every indexed point must
+// include this field to be able to migrate the schema in the future.
 const PayloadSchemaVersion = 1

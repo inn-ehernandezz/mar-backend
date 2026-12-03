@@ -31,15 +31,11 @@ Mantener la **raíz del repositorio como raíz del monorepo y del módulo Go**, 
 ```text
 mar-backend/
 ├── cmd/{api,worker}/
-├── internal/{platform,jobs,ingestion,classification,indexing,search,rag,inference,storage}/
+├── internal/{api,ingestion,platform,processing,rag,storage}/
 ├── contracts/{openapi,events}/
 ├── workers/media/          # worker Python
-├── inference/{vllm,nim,whisper,flagembedding}/
-├── deploy/{docker,compose,azure}/
-├── tests/
-├── scripts/
-├── docs/{adr}/
-├── compose.yaml
+├── deploy/{compose,docker,scripts,servicebus}/
+├── docs/{adr,api}/
 └── go.mod
 ```
 
@@ -51,12 +47,12 @@ Se conserva el nombre de módulo `mar-backend`. Se documenta aquí la desviació
 
 - No se rompen rutas de import ni el trabajo previo.
 - El monorepo contiene todo (Go, Python, contratos, despliegue) en un único lugar.
-- Un solo `compose.yaml` levanta el entorno completo.
+- Un solo `deploy/compose/compose.yaml` levanta el entorno completo.
 
 **Negativas / costes**
 
 - Si en el futuro el repositorio se separa por servicios, habrá que extraer directorios y ajustar el módulo. Es un cambio mecánico.
-- La raíz acumula archivos de configuración de varios lenguajes (`go.mod`, `compose.yaml`, `workers/media/pyproject.toml`).
+- La raíz acumula archivos de configuración de varios lenguajes (`go.mod`, `deploy/compose/compose.yaml`, `workers/media/pyproject.toml`).
 
 **Mitigación**
 

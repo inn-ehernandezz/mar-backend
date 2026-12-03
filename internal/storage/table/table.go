@@ -1,18 +1,19 @@
-// Package table implementa los puertos storage.ResourceRepository y
-// storage.JobRepository sobre Azure Table Storage. En local apunta a Azurite;
-// en producción a Azure real, sin cambios de código (solo de configuración).
-// Toda la dependencia del SDK aztables queda confinada en este paquete.
+// Package table implements the storage.ResourceRepository and
+// storage.JobRepository ports over Azure Table Storage. Locally it points to
+// Azurite; in production to real Azure, without code changes (only
+// configuration). All the aztables SDK dependency stays confined to this
+// package.
 //
-// Modelo de datos:
+// Data model:
 //
-//   - Tabla de recursos: PartitionKey = tenant_id, RowKey = resource_id.
-//   - Tabla de trabajos: PartitionKey = tenant_id, RowKey = job_id.
+//   - Resources table: PartitionKey = tenant_id, RowKey = resource_id.
+//   - Jobs table: PartitionKey = tenant_id, RowKey = job_id.
 //
-// Las entidades `job` y `outbox` (patrón outbox, ADR 0006) compartirán la
-// partición del tenant en la tabla de trabajos, requisito para usar el lote
-// transaccional intra-partición. Las fechas se persisten como cadenas ISO-8601
-// en UTC (Edm.String), lo que evita las restricciones de rango de Edm.DateTime
-// y permite filtrar lexicográficamente.
+// The `job` and `outbox` entities (outbox pattern, ADR 0006) will share the
+// tenant partition in the jobs table, a requirement to use the
+// intra-partition transactional batch. Dates are persisted as ISO-8601 strings
+// in UTC (Edm.String), which avoids the range restrictions of Edm.DateTime
+// and allows lexicographic filtering.
 package table
 
 import (
@@ -30,40 +31,41 @@ import (
 	"mar-backend/internal/storage"
 )
 
-// Nombres de tabla por defecto.
+// Default table names.
 const (
 	DefaultResourcesTable = "resources"
 	DefaultJobsTable      = "jobs"
 )
 
-// defaultPageLimit es el tamaño de página por defecto de los listados.
+// defaultPageLimit is the default page size of the listings.
 const defaultPageLimit = 100
 
-// continuationSep separa la clave de partición y la de fila en el token de
-// continuación. Es un carácter de control que no aparece en identificadores.
+// continuationSep separates the partition key and the row key in the
+// continuation token. It is a control character that does not appear in
+// identifiers.
 const continuationSep = "\x1f"
 
-// Config agrupa los parámetros de conexión del adaptador.
+// Config groups the connection parameters of the adapter.
 type Config struct {
-	// ConnectionString permite "UseDevelopmentStorage=true" (Azurite) o una
-	// cadena de Azure real.
+	// ConnectionString allows "UseDevelopmentStorage=true" (Azurite) or a
+	// real Azure connection string.
 	ConnectionString string
-	// Endpoint, AccountName y AccountKey se usan cuando no hay cadena de
-	// conexión. En local el endpoint de Azurite incluye la cuenta, p. ej.
+	// Endpoint, AccountName and AccountKey are used when there is no connection
+	// string. Locally the Azurite endpoint includes the account, e.g.
 	// http://localhost:10002/devstoreaccount1
 	Endpoint    string
 	AccountName string
 	AccountKey  string
 
-	// TableResources y TableJobs son los nombres de las tablas. Si están
-	// vacíos se aplican los valores por defecto.
+	// TableResources and TableJobs are the table names. If they are
+	// empty the default values are applied.
 	TableResources string
 	TableJobs      string
 
 	RequestTimeout time.Duration
 }
 
-// Store mantiene el cliente de servicio y construye los repositorios.
+// Store holds the service client and builds the repositories.
 type Store struct {
 	service        *aztables.ServiceClient
 	timeout        time.Duration
@@ -71,9 +73,9 @@ type Store struct {
 	jobsTable      string
 }
 
-// New crea el cliente de Table Storage a partir de la configuración. No
-// establece conexión (el SDK es perezoso): una Table Storage no disponible no
-// impide arrancar; se refleja en el health check.
+// New creates the Table Storage client from the configuration. It does not
+// establish a connection (the SDK is lazy): an unavailable Table Storage does
+// not prevent startup; it is reflected in the health check.
 func New(cfg Config) (*Store, error) {
 	var (
 		service *aztables.ServiceClient
@@ -85,18 +87,18 @@ func New(cfg Config) (*Store, error) {
 		service, err = aztables.NewServiceClientFromConnectionString(cfg.ConnectionString, nil)
 	default:
 		if cfg.Endpoint == "" || cfg.AccountName == "" || cfg.AccountKey == "" {
-			return nil, fmt.Errorf("%w: credenciales de Table Storage incompletas",
+			return nil, fmt.Errorf("%w: incomplete Table Storage credentials",
 				storage.ErrInvalidArgument)
 		}
 		var cred *aztables.SharedKeyCredential
 		cred, err = aztables.NewSharedKeyCredential(cfg.AccountName, cfg.AccountKey)
 		if err != nil {
-			return nil, fmt.Errorf("table: credencial de clave compartida: %w", err)
+			return nil, fmt.Errorf("table: shared key credential: %w", err)
 		}
 		service, err = aztables.NewServiceClientWithSharedKey(cfg.Endpoint, cred, nil)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("table: crear cliente: %w", err)
+		return nil, fmt.Errorf("table: create client: %w", err)
 	}
 
 	timeout := cfg.RequestTimeout
@@ -120,17 +122,17 @@ func New(cfg Config) (*Store, error) {
 	}, nil
 }
 
-// Resources devuelve el repositorio de recursos.
+// Resources returns the resource repository.
 func (s *Store) Resources() *ResourceRepository {
 	return &ResourceRepository{client: s.service.NewClient(s.resourcesTable), timeout: s.timeout}
 }
 
-// Jobs devuelve el repositorio de trabajos.
+// Jobs returns the job repository.
 func (s *Store) Jobs() *JobRepository {
 	return &JobRepository{client: s.service.NewClient(s.jobsTable), timeout: s.timeout}
 }
 
-// EnsureSchema crea las tablas si no existen. Es idempotente.
+// EnsureSchema creates the tables if they do not exist. It is idempotent.
 func (s *Store) EnsureSchema(ctx context.Context) error {
 	c, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
@@ -140,26 +142,26 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 			if isErrorCode(err, aztables.TableAlreadyExists) {
 				continue
 			}
-			return fmt.Errorf("table: crear tabla %q: %w", name, mapError(err))
+			return fmt.Errorf("table: create table %q: %w", name, mapError(err))
 		}
 	}
 	return nil
 }
 
-// Ping comprueba la disponibilidad del servicio de tablas.
+// Ping checks the availability of the tables service.
 func (s *Store) Ping(ctx context.Context) error {
 	c, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 
 	if _, err := s.service.GetProperties(c, nil); err != nil {
-		return fmt.Errorf("table: comprobar servicio: %w", mapError(err))
+		return fmt.Errorf("table: check service: %w", mapError(err))
 	}
 	return nil
 }
 
-// --- Repositorio de recursos ---
+// --- Resource repository ---
 
-// ResourceRepository implementa storage.ResourceRepository.
+// ResourceRepository implements storage.ResourceRepository.
 type ResourceRepository struct {
 	client  *aztables.Client
 	timeout time.Duration
@@ -167,7 +169,7 @@ type ResourceRepository struct {
 
 var _ storage.ResourceRepository = (*ResourceRepository)(nil)
 
-// resourceEntity es la representación persistida de un recurso.
+// resourceEntity is the persisted representation of a resource.
 type resourceEntity struct {
 	PartitionKey  string `json:"PartitionKey"`
 	RowKey        string `json:"RowKey"`
@@ -185,8 +187,9 @@ type resourceEntity struct {
 	SchemaVersion int32  `json:"SchemaVersion"`
 }
 
-// Create persiste un recurso nuevo. Si ya existe uno con el mismo
-// identificador, devuelve el existente (idempotencia ante reintentos).
+// Create persists a new resource. If one with the same
+// identifier already exists, it returns the existing one (idempotency on
+// retries).
 func (r *ResourceRepository) Create(ctx context.Context, res storage.Resource) (storage.Resource, error) {
 	if err := res.Validate(); err != nil {
 		return storage.Resource{}, err
@@ -203,7 +206,7 @@ func (r *ResourceRepository) Create(ctx context.Context, res storage.Resource) (
 
 	body, err := json.Marshal(toResourceEntity(res))
 	if err != nil {
-		return storage.Resource{}, fmt.Errorf("table: serializar recurso %s: %w", res.ResourceID, err)
+		return storage.Resource{}, fmt.Errorf("table: serialize resource %s: %w", res.ResourceID, err)
 	}
 
 	c, cancel := context.WithTimeout(ctx, r.timeout)
@@ -213,17 +216,17 @@ func (r *ResourceRepository) Create(ctx context.Context, res storage.Resource) (
 		if isErrorCode(err, aztables.EntityAlreadyExists) {
 			return r.Get(ctx, res.TenantID, res.ResourceID)
 		}
-		return storage.Resource{}, fmt.Errorf("table: crear recurso %s: %w", res.ResourceID, mapError(err))
+		return storage.Resource{}, fmt.Errorf("table: create resource %s: %w", res.ResourceID, mapError(err))
 	}
 
-	// Se relee para devolver el ETag asignado por el servicio.
+	// It is re-read to return the ETag assigned by the service.
 	return r.Get(ctx, res.TenantID, res.ResourceID)
 }
 
-// Get recupera un recurso por identificador y tenant.
+// Get retrieves a resource by identifier and tenant.
 func (r *ResourceRepository) Get(ctx context.Context, tenantID, resourceID string) (storage.Resource, error) {
 	if tenantID == "" || resourceID == "" {
-		return storage.Resource{}, fmt.Errorf("%w: tenant_id y resource_id obligatorios",
+		return storage.Resource{}, fmt.Errorf("%w: tenant_id and resource_id required",
 			storage.ErrInvalidArgument)
 	}
 
@@ -232,7 +235,7 @@ func (r *ResourceRepository) Get(ctx context.Context, tenantID, resourceID strin
 
 	resp, err := r.client.GetEntity(c, tenantID, resourceID, nil)
 	if err != nil {
-		return storage.Resource{}, fmt.Errorf("table: obtener recurso %s: %w", resourceID, mapError(err))
+		return storage.Resource{}, fmt.Errorf("table: get resource %s: %w", resourceID, mapError(err))
 	}
 
 	res, err := fromResourceEntityBytes(resp.Value)
@@ -243,8 +246,8 @@ func (r *ResourceRepository) Get(ctx context.Context, tenantID, resourceID strin
 	return res, nil
 }
 
-// Update actualiza un recurso. ifMatch transporta el ETag para concurrencia
-// optimista; si está vacío la escritura es incondicional.
+// Update updates a resource. ifMatch carries the ETag for optimistic
+// concurrency; if empty the write is unconditional.
 func (r *ResourceRepository) Update(ctx context.Context, res storage.Resource, ifMatch string) (storage.Resource, error) {
 	if err := res.Validate(); err != nil {
 		return storage.Resource{}, err
@@ -257,7 +260,7 @@ func (r *ResourceRepository) Update(ctx context.Context, res storage.Resource, i
 
 	body, err := json.Marshal(toResourceEntity(res))
 	if err != nil {
-		return storage.Resource{}, fmt.Errorf("table: serializar recurso %s: %w", res.ResourceID, err)
+		return storage.Resource{}, fmt.Errorf("table: serialize resource %s: %w", res.ResourceID, err)
 	}
 
 	c, cancel := context.WithTimeout(ctx, r.timeout)
@@ -267,16 +270,16 @@ func (r *ResourceRepository) Update(ctx context.Context, res storage.Resource, i
 		IfMatch:    etagOrWildcard(ifMatch),
 		UpdateMode: aztables.UpdateModeReplace,
 	}); err != nil {
-		return storage.Resource{}, fmt.Errorf("table: actualizar recurso %s: %w", res.ResourceID, mapError(err))
+		return storage.Resource{}, fmt.Errorf("table: update resource %s: %w", res.ResourceID, mapError(err))
 	}
 
 	return r.Get(ctx, res.TenantID, res.ResourceID)
 }
 
-// List enumera los recursos de un tenant de forma paginada.
+// List enumerates the resources of a tenant in a paginated way.
 func (r *ResourceRepository) List(ctx context.Context, q storage.ResourceQuery) (storage.ResourcePage, error) {
 	if q.TenantID == "" {
-		return storage.ResourcePage{}, fmt.Errorf("%w: tenant_id obligatorio", storage.ErrInvalidArgument)
+		return storage.ResourcePage{}, fmt.Errorf("%w: tenant_id required", storage.ErrInvalidArgument)
 	}
 
 	limit := q.Limit
@@ -292,7 +295,7 @@ func (r *ResourceRepository) List(ctx context.Context, q storage.ResourceQuery) 
 
 	page, err := r.client.NewListEntitiesPager(opts).NextPage(c)
 	if err != nil {
-		return storage.ResourcePage{}, fmt.Errorf("table: listar recursos: %w", mapError(err))
+		return storage.ResourcePage{}, fmt.Errorf("table: list resources: %w", mapError(err))
 	}
 
 	items := make([]storage.Resource, 0, len(page.Entities))
@@ -332,16 +335,16 @@ func toResourceEntity(res storage.Resource) resourceEntity {
 func fromResourceEntityBytes(raw []byte) (storage.Resource, error) {
 	var e resourceEntity
 	if err := json.Unmarshal(raw, &e); err != nil {
-		return storage.Resource{}, fmt.Errorf("table: deserializar recurso: %w", err)
+		return storage.Resource{}, fmt.Errorf("table: deserialize resource: %w", err)
 	}
 
 	createdAt, err := parseTime(e.CreatedAt)
 	if err != nil {
-		return storage.Resource{}, fmt.Errorf("table: created_at inválido en recurso %s: %w", e.ResourceID, err)
+		return storage.Resource{}, fmt.Errorf("table: invalid created_at in resource %s: %w", e.ResourceID, err)
 	}
 	updatedAt, err := parseTime(e.UpdatedAt)
 	if err != nil {
-		return storage.Resource{}, fmt.Errorf("table: updated_at inválido en recurso %s: %w", e.ResourceID, err)
+		return storage.Resource{}, fmt.Errorf("table: invalid updated_at in resource %s: %w", e.ResourceID, err)
 	}
 
 	return storage.Resource{
@@ -360,9 +363,9 @@ func fromResourceEntityBytes(raw []byte) (storage.Resource, error) {
 	}, nil
 }
 
-// --- Repositorio de trabajos ---
+// --- Job repository ---
 
-// JobRepository implementa storage.JobRepository.
+// JobRepository implements storage.JobRepository.
 type JobRepository struct {
 	client  *aztables.Client
 	timeout time.Duration
@@ -370,7 +373,7 @@ type JobRepository struct {
 
 var _ storage.JobRepository = (*JobRepository)(nil)
 
-// jobEntity es la representación persistida de un trabajo.
+// jobEntity is the persisted representation of a job.
 type jobEntity struct {
 	PartitionKey  string `json:"PartitionKey"`
 	RowKey        string `json:"RowKey"`
@@ -398,8 +401,9 @@ type jobEntity struct {
 	SchemaVersion int32  `json:"SchemaVersion"`
 }
 
-// Create persiste un trabajo nuevo. Si ya existe uno con el mismo
-// identificador, devuelve el existente (idempotencia ante reintentos).
+// Create persists a new job. If one with the same
+// identifier already exists, it returns the existing one (idempotency on
+// retries).
 func (r *JobRepository) Create(ctx context.Context, job storage.Job) (storage.Job, error) {
 	if err := job.Validate(); err != nil {
 		return storage.Job{}, err
@@ -416,7 +420,7 @@ func (r *JobRepository) Create(ctx context.Context, job storage.Job) (storage.Jo
 
 	body, err := json.Marshal(toJobEntity(job))
 	if err != nil {
-		return storage.Job{}, fmt.Errorf("table: serializar trabajo %s: %w", job.JobID, err)
+		return storage.Job{}, fmt.Errorf("table: serialize job %s: %w", job.JobID, err)
 	}
 
 	c, cancel := context.WithTimeout(ctx, r.timeout)
@@ -426,22 +430,22 @@ func (r *JobRepository) Create(ctx context.Context, job storage.Job) (storage.Jo
 		if isErrorCode(err, aztables.EntityAlreadyExists) {
 			return r.Get(ctx, job.TenantID, job.JobID)
 		}
-		return storage.Job{}, fmt.Errorf("table: crear trabajo %s: %w", job.JobID, mapError(err))
+		return storage.Job{}, fmt.Errorf("table: create job %s: %w", job.JobID, mapError(err))
 	}
 
 	return r.Get(ctx, job.TenantID, job.JobID)
 }
 
-// Get recupera un trabajo por identificador y tenant.
+// Get retrieves a job by identifier and tenant.
 func (r *JobRepository) Get(ctx context.Context, tenantID, jobID string) (storage.Job, error) {
 	job, _, err := r.get(ctx, tenantID, jobID)
 	return job, err
 }
 
-// get es la variante interna que además devuelve el ETag.
+// get is the internal variant that also returns the ETag.
 func (r *JobRepository) get(ctx context.Context, tenantID, jobID string) (storage.Job, string, error) {
 	if tenantID == "" || jobID == "" {
-		return storage.Job{}, "", fmt.Errorf("%w: tenant_id y job_id obligatorios", storage.ErrInvalidArgument)
+		return storage.Job{}, "", fmt.Errorf("%w: tenant_id and job_id required", storage.ErrInvalidArgument)
 	}
 
 	c, cancel := context.WithTimeout(ctx, r.timeout)
@@ -449,7 +453,7 @@ func (r *JobRepository) get(ctx context.Context, tenantID, jobID string) (storag
 
 	resp, err := r.client.GetEntity(c, tenantID, jobID, nil)
 	if err != nil {
-		return storage.Job{}, "", fmt.Errorf("table: obtener trabajo %s: %w", jobID, mapError(err))
+		return storage.Job{}, "", fmt.Errorf("table: get job %s: %w", jobID, mapError(err))
 	}
 
 	job, err := fromJobEntityBytes(resp.Value)
@@ -460,16 +464,16 @@ func (r *JobRepository) get(ctx context.Context, tenantID, jobID string) (storag
 	return job, job.ETag, nil
 }
 
-// Update actualiza un trabajo validando la transición de estado y aplicando
-// concurrencia optimista mediante ifMatch. Si ifMatch está vacío la escritura
-// es incondicional.
+// Update updates a job validating the state transition and applying
+// optimistic concurrency via ifMatch. If ifMatch is empty the write
+// is unconditional.
 func (r *JobRepository) Update(ctx context.Context, job storage.Job, ifMatch string) (storage.Job, error) {
 	if err := job.Validate(); err != nil {
 		return storage.Job{}, err
 	}
 
-	// Se lee el estado actual para validar la transición. El ETag sigue
-	// protegiendo la escritura frente a cambios concurrentes.
+	// The current state is read to validate the transition. The ETag keeps
+	// protecting the write against concurrent changes.
 	current, _, err := r.get(ctx, job.TenantID, job.JobID)
 	if err != nil {
 		return storage.Job{}, err
@@ -485,7 +489,7 @@ func (r *JobRepository) Update(ctx context.Context, job storage.Job, ifMatch str
 
 	body, err := json.Marshal(toJobEntity(job))
 	if err != nil {
-		return storage.Job{}, fmt.Errorf("table: serializar trabajo %s: %w", job.JobID, err)
+		return storage.Job{}, fmt.Errorf("table: serialize job %s: %w", job.JobID, err)
 	}
 
 	c, cancel := context.WithTimeout(ctx, r.timeout)
@@ -495,17 +499,17 @@ func (r *JobRepository) Update(ctx context.Context, job storage.Job, ifMatch str
 		IfMatch:    etagOrWildcard(ifMatch),
 		UpdateMode: aztables.UpdateModeReplace,
 	}); err != nil {
-		return storage.Job{}, fmt.Errorf("table: actualizar trabajo %s: %w", job.JobID, mapError(err))
+		return storage.Job{}, fmt.Errorf("table: update job %s: %w", job.JobID, mapError(err))
 	}
 
 	return r.Get(ctx, job.TenantID, job.JobID)
 }
 
-// List enumera los trabajos de un tenant de forma paginada, con filtros
-// opcionales por recurso y estado.
+// List enumerates the jobs of a tenant in a paginated way, with optional
+// filters by resource and state.
 func (r *JobRepository) List(ctx context.Context, q storage.JobQuery) (storage.JobPage, error) {
 	if q.TenantID == "" {
-		return storage.JobPage{}, fmt.Errorf("%w: tenant_id obligatorio", storage.ErrInvalidArgument)
+		return storage.JobPage{}, fmt.Errorf("%w: tenant_id required", storage.ErrInvalidArgument)
 	}
 
 	filter := fmt.Sprintf("PartitionKey eq '%s'", escapeOData(q.TenantID))
@@ -531,7 +535,7 @@ func (r *JobRepository) List(ctx context.Context, q storage.JobQuery) (storage.J
 
 	page, err := r.client.NewListEntitiesPager(opts).NextPage(c)
 	if err != nil {
-		return storage.JobPage{}, fmt.Errorf("table: listar trabajos: %w", mapError(err))
+		return storage.JobPage{}, fmt.Errorf("table: list jobs: %w", mapError(err))
 	}
 
 	items := make([]storage.Job, 0, len(page.Entities))
@@ -584,34 +588,34 @@ func toJobEntity(job storage.Job) jobEntity {
 func fromJobEntityBytes(raw []byte) (storage.Job, error) {
 	var e jobEntity
 	if err := json.Unmarshal(raw, &e); err != nil {
-		return storage.Job{}, fmt.Errorf("table: deserializar trabajo: %w", err)
+		return storage.Job{}, fmt.Errorf("table: deserialize job: %w", err)
 	}
 
 	createdAt, err := parseTime(e.CreatedAt)
 	if err != nil {
-		return storage.Job{}, fmt.Errorf("table: created_at inválido en trabajo %s: %w", e.JobID, err)
+		return storage.Job{}, fmt.Errorf("table: invalid created_at in job %s: %w", e.JobID, err)
 	}
 	updatedAt, err := parseTime(e.UpdatedAt)
 	if err != nil {
-		return storage.Job{}, fmt.Errorf("table: updated_at inválido en trabajo %s: %w", e.JobID, err)
+		return storage.Job{}, fmt.Errorf("table: invalid updated_at in job %s: %w", e.JobID, err)
 	}
 	startedAt, err := parseTimePtr(e.StartedAt)
 	if err != nil {
-		return storage.Job{}, fmt.Errorf("table: started_at inválido en trabajo %s: %w", e.JobID, err)
+		return storage.Job{}, fmt.Errorf("table: invalid started_at in job %s: %w", e.JobID, err)
 	}
 	completedAt, err := parseTimePtr(e.CompletedAt)
 	if err != nil {
-		return storage.Job{}, fmt.Errorf("table: completed_at inválido en trabajo %s: %w", e.JobID, err)
+		return storage.Job{}, fmt.Errorf("table: invalid completed_at in job %s: %w", e.JobID, err)
 	}
 
 	leaseUntil, err := parseTimePtr(e.LeaseUntil)
 	if err != nil {
-		return storage.Job{}, fmt.Errorf("table: lease inválido: %w", err)
+		return storage.Job{}, fmt.Errorf("table: invalid lease: %w", err)
 	}
 
 	dispatchAt, err := parseTimePtr(e.DispatchAt)
 	if err != nil {
-		return storage.Job{}, fmt.Errorf("table: dispatch inválido: %w", err)
+		return storage.Job{}, fmt.Errorf("table: invalid dispatch: %w", err)
 	}
 
 	return storage.Job{
@@ -640,10 +644,10 @@ func fromJobEntityBytes(raw []byte) (storage.Job, error) {
 	}, nil
 }
 
-// --- Utilidades compartidas ---
+// --- Shared utilities ---
 
-// formatTime serializa una fecha como ISO-8601 en UTC. Una fecha cero se
-// serializa como cadena vacía.
+// formatTime serializes a date as ISO-8601 in UTC. A zero date is
+// serialized as an empty string.
 func formatTime(t time.Time) string {
 	if t.IsZero() {
 		return ""
@@ -676,9 +680,9 @@ func parseTimePtr(s string) (*time.Time, error) {
 	return &t, nil
 }
 
-// etagOrWildcard convierte un ETag textual en el valor esperado por el SDK.
-// Un ETag vacío se traduce en "*", que acepta cualquier versión (escritura
-// incondicional).
+// etagOrWildcard converts a textual ETag into the value expected by the SDK.
+// An empty ETag is translated into "*", which accepts any version
+// (unconditional write).
 func etagOrWildcard(ifMatch string) *azcore.ETag {
 	trimmed := strings.TrimSpace(ifMatch)
 	if trimmed == "" {
@@ -688,13 +692,13 @@ func etagOrWildcard(ifMatch string) *azcore.ETag {
 	return &etag
 }
 
-// escapeOData neutraliza comillas simples en un literal de filtro OData.
+// escapeOData neutralizes single quotes in an OData filter literal.
 func escapeOData(value string) string {
 	return strings.ReplaceAll(value, "'", "''")
 }
 
-// applyContinuation traduce el token de continuación opaco del puerto a las
-// claves de continuación del SDK.
+// applyContinuation translates the opaque continuation token of the port into
+// the SDK continuation keys.
 func applyContinuation(opts *aztables.ListEntitiesOptions, continuation string) {
 	if continuation == "" {
 		return
@@ -734,8 +738,8 @@ func decodeContinuation(continuation string) (partitionKey, rowKey string) {
 	return parts[0], parts[1]
 }
 
-// mapError traduce los errores del SDK a los errores de dominio del paquete
-// storage.
+// mapError translates the SDK errors into the domain errors of the storage
+// package.
 func mapError(err error) error {
 	if err == nil {
 		return nil

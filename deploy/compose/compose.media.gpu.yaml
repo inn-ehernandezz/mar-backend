@@ -1,0 +1,13 @@
+services:
+  media:
+    image: mar-backend/media:cuda
+    build:
+      args:
+        MEDIA_ACCELERATOR: cuda
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${MAR_PROCESSING_GPU_DEVICE:?No GPU selected}"]
+              capabilities: [gpu]

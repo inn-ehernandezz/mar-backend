@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"mar-backend/internal/documents"
+	"mar-backend/internal/processing"
 	"mar-backend/internal/storage"
 )
 
@@ -22,16 +22,16 @@ func isIndexJob(kind string) bool {
 }
 
 func (s *Service) processIndex(ctx context.Context, job storage.Job, attempt int32) (string, error) {
-	if s.Documents == nil {
-		return "", errors.New("worker sin procesamiento de texto habilitado")
+	if s.Processing == nil {
+		return "", errors.New("worker without text processing enabled")
 	}
-	kind, failureMessage := "document", "No se pudo completar el procesamiento documental"
+	kind, failureMessage := "document", "Document processing could not be completed"
 	job.Stage = "extracting"
 	if job.JobType == transcriptJobType {
-		kind, failureMessage = "transcript", "No se pudo completar la transcripción"
+		kind, failureMessage = "transcript", "Transcription could not be completed"
 		job.Stage = "transcribing"
 	} else if job.JobType == imageJobType {
-		kind, failureMessage = "image", "No se pudo completar el análisis de la imagen"
+		kind, failureMessage = "image", "Image analysis could not be completed"
 		job.Stage = "analyzing_image"
 	} else {
 		job.Pipeline = "document"
@@ -72,11 +72,11 @@ func (s *Service) processIndex(ctx context.Context, job storage.Job, attempt int
 	}()
 	resource, runErr := s.Resources.Get(workCtx, job.TenantID, job.ResourceID)
 	if runErr == nil {
-		runErr = s.Documents.Run(workCtx, resource, func(stage string, progress int32) error {
+		runErr = s.Processing.Run(workCtx, resource, func(stage string, progress int32) error {
 			return state.update(workCtx, stage, progress)
 		})
 	} else if errors.Is(runErr, storage.ErrNotFound) {
-		runErr = &documents.Failure{Code: "resource_not_found", Permanent: true, Err: runErr}
+		runErr = &processing.Failure{Code: "resource_not_found", Permanent: true, Err: runErr}
 	}
 	timedOut := errors.Is(workCtx.Err(), context.DeadlineExceeded)
 	cancel()
@@ -101,7 +101,7 @@ func (s *Service) processIndex(ctx context.Context, job storage.Job, attempt int
 		return "", err
 	}
 	code, permanent := kind+"_processing_failed", false
-	var failure *documents.Failure
+	var failure *processing.Failure
 	if errors.As(runErr, &failure) {
 		code, permanent = failure.Code, failure.Permanent
 	}

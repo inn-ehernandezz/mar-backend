@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode"
 
-	"mar-backend/internal/documents"
+	"mar-backend/internal/processing"
 	"mar-backend/internal/storage"
 )
 
@@ -29,13 +29,13 @@ For a license plate, serial number or other identifier, require the actual chara
 For changes, require both visible states at distinct times in order. Accept a partial answer that explicitly identifies what remains unknown.
 Visual frames support visible details. Spoken statements require speech evidence. Return JSON with reason and supported.`
 
-func visualFrame(hit documents.Result) bool {
+func visualFrame(hit processing.Result) bool {
 	return hit.StartMS != nil && hit.Section == "Lo que se ve" && strings.HasPrefix(hit.ContentType, "video/")
 }
 
 // Merge embedding and reranker ranks, then reserve evidence for both video tracks
 // and for two distinct frames when the retrieved observations allow comparison.
-func videoEvidenceOrder(hits []documents.Result, reranked []int) []int {
+func videoEvidenceOrder(hits []processing.Result, reranked []int) []int {
 	const rankConstant = 60
 	order := make([]int, len(hits))
 	score := make([]float64, len(hits))
@@ -119,12 +119,12 @@ func (s *Service) queryVideoFrames(ctx context.Context, tenant, resourceID, ques
 	if err != nil {
 		return Response{}, true, err
 	}
-	if documents.MediaPipeline(resource.ContentType) != "video" || resource.Status != storage.ResourceProcessed {
+	if processing.MediaPipeline(resource.ContentType) != "video" || resource.Status != storage.ResourceProcessed {
 		return Response{}, false, nil
 	}
 	frames, err := s.Photos.InspectVideo(ctx, resource, question, target)
 	if err != nil {
-		return Response{}, true, fmt.Errorf("inspección del vídeo original: %w", err)
+		return Response{}, true, fmt.Errorf("original video inspection: %w", err)
 	}
 	if len(frames) == 0 {
 		return insufficient(), true, nil

@@ -6,10 +6,10 @@ import (
 	"time"
 )
 
-// JobStatus es el estado operativo de un trabajo de procesamiento.
+// JobStatus is the operational state of a processing job.
 type JobStatus string
 
-// Estados posibles de un trabajo.
+// Possible states of a job.
 const (
 	JobPending    JobStatus = "PENDING"
 	JobQueued     JobStatus = "QUEUED"
@@ -19,10 +19,10 @@ const (
 	JobCancelled  JobStatus = "CANCELLED"
 )
 
-// jobTransitions define las transiciones permitidas desde cada estado.
-// COMPLETED, FAILED y CANCELLED son estados terminales: no admiten salida.
-// Los reintentos de un trabajo en curso incrementan Attempts sin cambiar de
-// estado, por eso no aparecen transiciones «hacia atrás».
+// jobTransitions defines the transitions allowed from each state.
+// COMPLETED, FAILED and CANCELLED are terminal states: they do not allow an
+// exit. Retries of an in-progress job increment Attempts without changing
+// state, which is why no "backward" transitions appear.
 var jobTransitions = map[JobStatus][]JobStatus{
 	JobPending:    {JobQueued, JobCancelled, JobFailed},
 	JobQueued:     {JobProcessing, JobCancelled, JobFailed},
@@ -32,7 +32,7 @@ var jobTransitions = map[JobStatus][]JobStatus{
 	JobCancelled:  {},
 }
 
-// IsTerminal indica si un estado no admite más transiciones.
+// IsTerminal indicates whether a state allows no further transitions.
 func (s JobStatus) IsTerminal() bool {
 	switch s {
 	case JobCompleted, JobFailed, JobCancelled:
@@ -42,15 +42,15 @@ func (s JobStatus) IsTerminal() bool {
 	}
 }
 
-// ValidateJobTransition valida un cambio de estado. Una transición al mismo
-// estado es válida (una actualización de progreso no cambia el estado).
+// ValidateJobTransition validates a state change. A transition to the same
+// state is valid (a progress update does not change the state).
 func ValidateJobTransition(from, to JobStatus) error {
 	if from == to {
 		return nil
 	}
 	allowed, ok := jobTransitions[from]
 	if !ok {
-		return fmt.Errorf("%w: estado de origen desconocido %q", ErrInvalidTransition, from)
+		return fmt.Errorf("%w: unknown source state %q", ErrInvalidTransition, from)
 	}
 	for _, candidate := range allowed {
 		if candidate == to {
@@ -60,8 +60,8 @@ func ValidateJobTransition(from, to JobStatus) error {
 	return fmt.Errorf("%w: %s → %s", ErrInvalidTransition, from, to)
 }
 
-// Job es un trabajo de procesamiento asociado a un recurso. Es un tipo de
-// dominio: no contiene ninguna dependencia de SDK.
+// Job is a processing job associated with a resource. It is a domain type: it
+// contains no SDK dependency.
 type Job struct {
 	TenantID      string
 	JobID         string
@@ -85,72 +85,73 @@ type Job struct {
 	StartedAt     *time.Time
 	CompletedAt   *time.Time
 	SchemaVersion int
-	// ETag es el token de concurrencia optimista. No forma parte de la lógica
-	// de negocio: lo asigna el almacenamiento y se exige en las actualizaciones
-	// condicionales.
+	// ETag is the optimistic concurrency token. It is not part of the business
+	// logic: it is assigned by the storage and required in conditional
+	// updates.
 	ETag string
 }
 
-// Validate comprueba los campos obligatorios de un trabajo.
+// Validate checks the required fields of a job.
 func (j Job) Validate() error {
 	if j.TenantID == "" {
-		return fmt.Errorf("%w: tenant_id obligatorio en el trabajo", ErrInvalidArgument)
+		return fmt.Errorf("%w: tenant_id required in the job", ErrInvalidArgument)
 	}
 	if j.JobID == "" {
-		return fmt.Errorf("%w: job_id obligatorio", ErrInvalidArgument)
+		return fmt.Errorf("%w: job_id required", ErrInvalidArgument)
 	}
 	if j.ResourceID == "" {
-		return fmt.Errorf("%w: resource_id obligatorio", ErrInvalidArgument)
+		return fmt.Errorf("%w: resource_id required", ErrInvalidArgument)
 	}
 	if j.JobType == "" {
-		return fmt.Errorf("%w: job_type obligatorio", ErrInvalidArgument)
+		return fmt.Errorf("%w: job_type required", ErrInvalidArgument)
 	}
 	if _, ok := jobTransitions[j.Status]; !ok {
-		return fmt.Errorf("%w: estado de trabajo desconocido %q", ErrInvalidArgument, j.Status)
+		return fmt.Errorf("%w: unknown job state %q", ErrInvalidArgument, j.Status)
 	}
 	if j.Progress < 0 || j.Progress > 100 {
-		return fmt.Errorf("%w: progress fuera de rango [0,100]: %d", ErrInvalidArgument, j.Progress)
+		return fmt.Errorf("%w: progress out of range [0,100]: %d", ErrInvalidArgument, j.Progress)
 	}
 	return nil
 }
 
-// JobQuery describe un listado paginado de trabajos de un tenant.
+// JobQuery describes a paginated listing of jobs of a tenant.
 type JobQuery struct {
-	// TenantID es obligatorio: el listado siempre se aísla por tenant.
+	// TenantID is required: the listing is always isolated per tenant.
 	TenantID string
-	// ResourceID, si se indica, filtra los trabajos de un recurso concreto.
+	// ResourceID, if given, filters the jobs of a specific resource.
 	ResourceID string
-	// Status, si se indica, filtra por estado.
+	// Status, if given, filters by state.
 	Status JobStatus
-	// Limit acota el número de trabajos por página. Si es 0 se aplica un valor
-	// por defecto del adaptador.
+	// Limit bounds the number of jobs per page. If 0, a default value from
+	// the adapter is applied.
 	Limit int32
-	// Continuation es el token devuelto por una llamada anterior; vacío para
-	// la primera página.
+	// Continuation is the token returned by a previous call; empty for
+	// the first page.
 	Continuation string
 }
 
-// JobPage es una página de trabajos.
+// JobPage is a page of jobs.
 type JobPage struct {
 	Items []Job
-	// Continuation es el token para solicitar la siguiente página. Vacío si no
-	// hay más resultados.
+	// Continuation is the token to request the next page. Empty if there are no
+	// more results.
 	Continuation string
 }
 
-// JobRepository es el puerto de persistencia de trabajos. Table Storage es la
-// fuente de verdad de su estado operativo.
+// JobRepository is the job persistence port. Table Storage is the
+// source of truth for its operational state.
 type JobRepository interface {
-	// Create persiste un trabajo nuevo. Es idempotente: si ya existe un trabajo
-	// con el mismo identificador, devuelve el existente sin modificarlo.
+	// Create persists a new job. It is idempotent: if a job
+	// with the same identifier already exists, it returns the existing one
+	// without modifying it.
 	Create(ctx context.Context, j Job) (Job, error)
-	// Get recupera un trabajo por identificador. El tenant es obligatorio para
-	// garantizar el aislamiento incluso en accesos directos.
+	// Get retrieves a job by identifier. The tenant is required to
+	// guarantee isolation even in direct accesses.
 	Get(ctx context.Context, tenantID, jobID string) (Job, error)
-	// Update actualiza un trabajo aplicando concurrencia optimista mediante
-	// ETag y validando la transición de estado. Un ETag vacío fuerza la
-	// escritura incondicional.
+	// Update updates a job applying optimistic concurrency via
+	// ETag and validating the state transition. An empty ETag forces an
+	// unconditional write.
 	Update(ctx context.Context, j Job, ifMatch string) (Job, error)
-	// List enumera los trabajos de un tenant de forma paginada.
+	// List enumerates the jobs of a tenant in a paginated way.
 	List(ctx context.Context, q JobQuery) (JobPage, error)
 }

@@ -1,5 +1,5 @@
-// Package logging centraliza el registro estructurado y la propagación de
-// campos de correlación (request_id, tenant_id, job_id) por contexto.
+// Package logging centralizes structured logging and the propagation of
+// correlation fields (request_id, tenant_id, job_id) through the context.
 package logging
 
 import (
@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// Config describe el registro.
+// Config describes the logging.
 type Config struct {
 	Level       string
 	Format      string
@@ -18,7 +18,7 @@ type Config struct {
 	Env         string
 }
 
-// New construye un logger con la configuración indicada. Escribe en out.
+// New builds a logger with the given configuration. It writes to out.
 func New(cfg Config, out io.Writer) *slog.Logger {
 	if out == nil {
 		out = os.Stdout
@@ -69,37 +69,37 @@ const (
 	loggerKey
 )
 
-// WithRequestID anota el identificador de petición en el contexto.
+// WithRequestID annotates the request identifier in the context.
 func WithRequestID(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, requestIDKey, id)
 }
 
-// RequestID recupera el identificador de petición, o cadena vacía si no existe.
+// RequestID retrieves the request identifier, or an empty string if it does not exist.
 func RequestID(ctx context.Context) string { return stringFrom(ctx, requestIDKey) }
 
-// WithTenantID anota el tenant en el contexto.
+// WithTenantID annotates the tenant in the context.
 func WithTenantID(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, tenantIDKey, id)
 }
 
-// TenantID recupera el tenant, o cadena vacía si no existe.
+// TenantID retrieves the tenant, or an empty string if it does not exist.
 func TenantID(ctx context.Context) string { return stringFrom(ctx, tenantIDKey) }
 
-// WithJobID anota el trabajo en el contexto.
+// WithJobID annotates the job in the context.
 func WithJobID(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, jobIDKey, id)
 }
 
-// JobID recupera el trabajo, o cadena vacía si no existe.
+// JobID retrieves the job, or an empty string if it does not exist.
 func JobID(ctx context.Context) string { return stringFrom(ctx, jobIDKey) }
 
-// With asocia un logger al contexto.
+// With associates a logger with the context.
 func With(ctx context.Context, logger *slog.Logger) context.Context {
 	return context.WithValue(ctx, loggerKey, logger)
 }
 
-// From recupera el logger asociado al contexto; si no hay ninguno, devuelve el
-// logger por defecto de slog.
+// From retrieves the logger associated with the context; if there is none, it
+// returns the slog default logger.
 func From(ctx context.Context) *slog.Logger {
 	if logger, ok := ctx.Value(loggerKey).(*slog.Logger); ok && logger != nil {
 		return logger
@@ -107,8 +107,8 @@ func From(ctx context.Context) *slog.Logger {
 	return slog.Default()
 }
 
-// Enrich añade a base los campos de correlación presentes en el contexto.
-// Los campos ausentes se omiten para no generar ruido.
+// Enrich adds to base the correlation fields present in the context.
+// Missing fields are omitted to avoid noise.
 func Enrich(ctx context.Context, base *slog.Logger) *slog.Logger {
 	if base == nil {
 		base = slog.Default()

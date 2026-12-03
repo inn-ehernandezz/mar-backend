@@ -12,7 +12,7 @@ import (
 	"strings"
 	"unicode"
 
-	"mar-backend/internal/documents"
+	"mar-backend/internal/processing"
 )
 
 const (
@@ -60,7 +60,7 @@ const answerSchema = `{"type":"object","properties":{"answer":{"type":"string"},
   "required":["answer","source_ids"],"additionalProperties":false}`
 
 type Searcher interface {
-	Search(ctx context.Context, tenant, query, resourceID string, limit int) ([]documents.Result, error)
+	Search(ctx context.Context, tenant, query, resourceID string, limit int) ([]processing.Result, error)
 }
 
 type Reranker interface {
@@ -76,7 +76,7 @@ type Service struct {
 	Search Searcher
 	Ranker Reranker
 	Chat   ChatModel
-	Photos *documents.Pipeline
+	Photos *processing.Pipeline
 }
 
 type Source struct {
@@ -147,7 +147,7 @@ func (s *Service) queryIndexed(ctx context.Context, tenant, question, resourceID
 		return insufficient(), nil
 	}
 
-	if !slices.ContainsFunc(initial, func(item evidence) bool { return !documents.SupportedImage(item.ContentType) }) {
+	if !slices.ContainsFunc(initial, func(item evidence) bool { return !processing.SupportedImage(item.ContentType) }) {
 		return session.answerImage(ctx, question, initial)
 	}
 
@@ -181,7 +181,7 @@ func (s *Service) queryIndexed(ctx context.Context, tenant, question, resourceID
 		}
 		reply, err := s.Chat.Complete(ctx, messages, tools, json.RawMessage(quotesSchema))
 		if err != nil {
-			return Response{}, fmt.Errorf("selección de evidencia: %w", err)
+			return Response{}, fmt.Errorf("evidence selection: %w", err)
 		}
 		if len(reply.ToolCalls) == 0 {
 			quotes, err := session.selectQuotes(reply.Content)
@@ -198,7 +198,7 @@ func (s *Service) queryIndexed(ctx context.Context, tenant, question, resourceID
 			return session.answerVerified(ctx, question, quotes)
 		}
 		if len(reply.ToolCalls) > remaining {
-			return Response{}, errors.New("el modelo excedió el límite de llamadas a herramientas")
+			return Response{}, errors.New("the model exceeded the tool call limit")
 		}
 		remaining -= len(reply.ToolCalls)
 		messages = append(messages, reply)
@@ -217,7 +217,7 @@ func (s *querySession) selectQuotes(content string) ([]passageQuote, error) {
 		Quotes []passageQuote `json:"quotes"`
 	}
 	if err := decodeModelObject(content, &decision); err != nil || decision.Quotes == nil {
-		return nil, errors.New("el modelo devolvió una selección de evidencia inválida")
+		return nil, errors.New("the model returned an invalid evidence selection")
 	}
 	if len(decision.Quotes) > contextLimit {
 		return nil, nil
@@ -255,7 +255,7 @@ func (s *Service) rankQuotedSentences(ctx context.Context, question string, quot
 	}
 	order, err := s.Ranker.Rank(ctx, question, texts)
 	if err != nil {
-		return nil, fmt.Errorf("reordenación de citas: %w", err)
+		return nil, fmt.Errorf("quote reranking: %w", err)
 	}
 	if len(order) == 0 {
 		return quotes, nil
@@ -324,7 +324,7 @@ func (s *querySession) answerImage(ctx context.Context, question string, observa
 		{Role: "user", Content: evidenceJSON("Observaciones de la imagen", observations)},
 	}, nil, json.RawMessage(quotesSchema))
 	if err != nil {
-		return Response{}, fmt.Errorf("selección de evidencia visual: %w", err)
+		return Response{}, fmt.Errorf("visual evidence selection: %w", err)
 	}
 	if len(reply.ToolCalls) != 0 {
 		return insufficient(), nil
@@ -344,7 +344,7 @@ func (s *querySession) answerImage(ctx context.Context, question string, observa
 			}
 			supported, err := s.service.verify(ctx, imageVerifyInstructions, question, quote.Text, []string{quote.Text})
 			if err != nil {
-				return Response{}, fmt.Errorf("verificación de ubicación visual: %w", err)
+				return Response{}, fmt.Errorf("visual location verification: %w", err)
 			}
 			if supported {
 				return s.generate(ctx, question, []passageQuote{quote})
@@ -374,7 +374,7 @@ func (s *Service) verify(ctx context.Context, instructions, question, answer str
 	}
 	if len(reply.ToolCalls) != 0 || decodeModelObject(reply.Content, &verdict) != nil ||
 		verdict.Supported == nil || strings.TrimSpace(verdict.Reason) == "" {
-		return false, errors.New("el modelo devolvió una verificación de evidencia inválida")
+		return false, errors.New("the model returned an invalid evidence verification")
 	}
 	return *verdict.Supported, nil
 }
@@ -382,7 +382,7 @@ func (s *Service) verify(ctx context.Context, instructions, question, answer str
 func (s *querySession) answerVerified(ctx context.Context, question string, quotes []passageQuote) (Response, error) {
 	supported, err := s.service.verifyQuotes(ctx, question, quotes)
 	if err != nil {
-		return Response{}, fmt.Errorf("verificación de evidencia: %w", err)
+		return Response{}, fmt.Errorf("evidence verification: %w", err)
 	}
 	if !supported {
 		return insufficient(), nil
@@ -400,7 +400,7 @@ func (s *querySession) generate(ctx context.Context, question string, quotes []p
 		passages = append(passages, evidence{ID: quote.ID, Source: source})
 	}
 	prompt, verificationPrompt := answerInstructions, verifyAnswerInstructions
-	imageEvidence := !slices.ContainsFunc(passages, func(item evidence) bool { return !documents.SupportedImage(item.ContentType) })
+	imageEvidence := !slices.ContainsFunc(passages, func(item evidence) bool { return !processing.SupportedImage(item.ContentType) })
 	videoEvidence := slices.ContainsFunc(passages, func(item evidence) bool {
 		return item.Section == "Lo que se ve" && item.StartMS != nil
 	})
@@ -422,10 +422,10 @@ Use visual frames for visible details and speech passages for spoken words. If t
 		{Role: "user", Content: evidenceJSON("Citas comprobadas", passages)},
 	}, nil, json.RawMessage(answerSchema))
 	if err != nil {
-		return Response{}, fmt.Errorf("generación de respuesta: %w", err)
+		return Response{}, fmt.Errorf("answer generation: %w", err)
 	}
 	if len(reply.ToolCalls) != 0 {
-		return Response{}, errors.New("el modelo solicitó herramientas durante la redacción")
+		return Response{}, errors.New("the model requested tools while generating the answer")
 	}
 	result, err := answerFromEvidence(reply.Content, allowed)
 	if err != nil || result.Status != "answered" {
@@ -443,7 +443,7 @@ Use visual frames for visible details and speech passages for spoken words. If t
 	}
 	supported, err := s.service.verify(ctx, verificationPrompt, question, result.Answer, cited)
 	if err != nil {
-		return Response{}, fmt.Errorf("verificación de respuesta: %w", err)
+		return Response{}, fmt.Errorf("answer verification: %w", err)
 	}
 	if !supported {
 		return insufficient(), nil
@@ -454,17 +454,17 @@ Use visual frames for visible details and speech passages for spoken words. If t
 func (s *querySession) retrieve(ctx context.Context, question string) ([]evidence, error) {
 	hits, err := s.service.Search.Search(ctx, s.tenant, question, s.resourceID, candidateLimit)
 	if err != nil {
-		return nil, fmt.Errorf("recuperación de fuentes: %w", err)
+		return nil, fmt.Errorf("source retrieval: %w", err)
 	}
-	hits = slices.DeleteFunc(hits, func(hit documents.Result) bool { return strings.TrimSpace(hit.Text) == "" })
+	hits = slices.DeleteFunc(hits, func(hit processing.Result) bool { return strings.TrimSpace(hit.Text) == "" })
 	if len(hits) == 0 {
 		return nil, nil
 	}
 
-	scopedImage := s.resourceID != "" && documents.SupportedImage(hits[0].ContentType)
+	scopedImage := s.resourceID != "" && processing.SupportedImage(hits[0].ContentType)
 	if scopedImage {
 		if region := imageRegion(question); region != "" {
-			hits = slices.DeleteFunc(hits, func(hit documents.Result) bool {
+			hits = slices.DeleteFunc(hits, func(hit processing.Result) bool {
 				return !strings.HasSuffix(hit.Section, " · zona "+region) && imageRegion(hit.Text) != region
 			})
 			if len(hits) == 0 {
@@ -490,7 +490,7 @@ func (s *querySession) retrieve(ctx context.Context, question string) ([]evidenc
 	}
 	order, err := rank(ctx, question, texts)
 	if err != nil {
-		return nil, fmt.Errorf("reordenación de fuentes: %w", err)
+		return nil, fmt.Errorf("source reranking: %w", err)
 	}
 	if s.resourceID != "" && slices.ContainsFunc(hits, visualFrame) {
 		order = videoEvidenceOrder(hits, order)
@@ -586,7 +586,7 @@ func answerFromEvidence(content string, allowed map[int]Source) (Response, error
 		SourceIDs []int  `json:"source_ids"`
 	}
 	if err := decodeModelObject(content, &reply); err != nil {
-		return Response{}, errors.New("el modelo devolvió una respuesta que no cumple el contrato")
+		return Response{}, errors.New("the model returned a response that does not satisfy the contract")
 	}
 	reply.Answer = strings.TrimSpace(reply.Answer)
 	if reply.Answer == "" || len(reply.SourceIDs) == 0 {
@@ -639,7 +639,7 @@ func evidenceJSON(label string, items []evidence) string {
 func decodeObject(input string, target any) error {
 	input = strings.TrimSpace(input)
 	if !strings.HasPrefix(input, "{") {
-		return errors.New("se esperaba un objeto JSON")
+		return errors.New("expected a JSON object")
 	}
 	decoder := json.NewDecoder(strings.NewReader(input))
 	decoder.DisallowUnknownFields()
@@ -647,7 +647,7 @@ func decodeObject(input string, target any) error {
 		return err
 	}
 	if err := decoder.Decode(new(json.RawMessage)); !errors.Is(err, io.EOF) {
-		return errors.New("se esperaba un único objeto JSON")
+		return errors.New("expected a single JSON object")
 	}
 	return nil
 }

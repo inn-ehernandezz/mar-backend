@@ -38,7 +38,7 @@ def prepare_transcription():
         if torch.version.hip and torch.cuda.is_available() and torch.ones(1, device="cuda").item() == 1:
             rocm_whisper()
             return f"AMD ROCm {torch.version.hip} ({torch.cuda.get_device_name(0)})"
-    raise RuntimeError(f"El dispositivo de transcripción solicitado no está disponible: {DEVICE}")
+    raise RuntimeError(f"The requested transcription device is not available: {DEVICE}")
 
 
 @lru_cache(maxsize=1)
@@ -146,7 +146,7 @@ def transcribe(source, audio):
         except RuntimeError as exc:
             if "miopenStatusUnknownError" not in str(exc):
                 raise
-            logging.getLogger(__name__).warning("MIOpen no pudo ejecutar Whisper. Reintentando en CPU.")
+            logging.getLogger(__name__).warning("MIOpen could not run Whisper. Retrying on CPU.")
     segments, _ = whisper().transcribe(
         samples, vad_filter=True, condition_on_previous_text=False,
     )

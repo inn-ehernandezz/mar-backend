@@ -1,7 +1,7 @@
-// Package blob implementa el puerto storage.ObjectStore sobre Azure Blob
-// Storage. En local apunta a Azurite; en producción a Azure real, sin cambios
-// de código (solo de configuración). Toda la dependencia del SDK queda
-// confinada en este paquete.
+// Package blob implements the storage.ObjectStore port over Azure Blob
+// Storage. Locally it points to Azurite; in production to real Azure, without
+// code changes (only configuration). All the SDK dependency stays
+// confined to this package.
 package blob
 
 import (
@@ -22,18 +22,18 @@ import (
 	"mar-backend/internal/storage"
 )
 
-// MetadataContentHash es la clave de metadatos donde se persiste el hash
-// SHA-256 del contenido. Los nombres de metadatos de Azure Blob deben ser
-// identificadores válidos, por eso usa guion bajo.
+// MetadataContentHash is the metadata key where the SHA-256 hash of the
+// content is persisted. Azure Blob metadata names must be valid
+// identifiers, which is why it uses an underscore.
 const MetadataContentHash = "content_sha256"
 
-// Config agrupa los parámetros de conexión del adaptador.
+// Config groups the connection parameters of the adapter.
 type Config struct {
-	// ConnectionString permite "UseDevelopmentStorage=true" (Azurite) o una
-	// cadena de Azure real.
+	// ConnectionString allows "UseDevelopmentStorage=true" (Azurite) or a
+	// real Azure connection string.
 	ConnectionString string
-	// Endpoint, AccountName y AccountKey se usan cuando no hay cadena de
-	// conexión. En local el endpoint de Azurite incluye la cuenta, p. ej.
+	// Endpoint, AccountName and AccountKey are used when there is no connection
+	// string. Locally the Azurite endpoint includes the account, e.g.
 	// http://localhost:10000/devstoreaccount1
 	Endpoint       string
 	AccountName    string
@@ -41,7 +41,7 @@ type Config struct {
 	RequestTimeout time.Duration
 }
 
-// Store es el adaptador de Azure Blob Storage.
+// Store is the Azure Blob Storage adapter.
 type Store struct {
 	client  *azblob.Client
 	timeout time.Duration
@@ -49,7 +49,7 @@ type Store struct {
 
 var _ storage.ObjectStore = (*Store)(nil)
 
-// New crea el cliente de Blob Storage a partir de la configuración.
+// New creates the Blob Storage client from the configuration.
 func New(cfg Config) (*Store, error) {
 	var (
 		client *azblob.Client
@@ -61,18 +61,18 @@ func New(cfg Config) (*Store, error) {
 		client, err = azblob.NewClientFromConnectionString(cfg.ConnectionString, nil)
 	default:
 		if cfg.Endpoint == "" || cfg.AccountName == "" || cfg.AccountKey == "" {
-			return nil, fmt.Errorf("%w: credenciales de Blob Storage incompletas",
+			return nil, fmt.Errorf("%w: incomplete Blob Storage credentials",
 				storage.ErrInvalidArgument)
 		}
 		var cred *azblob.SharedKeyCredential
 		cred, err = azblob.NewSharedKeyCredential(cfg.AccountName, cfg.AccountKey)
 		if err != nil {
-			return nil, fmt.Errorf("azblob: credencial de clave compartida: %w", err)
+			return nil, fmt.Errorf("azblob: shared key credential: %w", err)
 		}
 		client, err = azblob.NewClientWithSharedKeyCredential(cfg.Endpoint, cred, nil)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("azblob: crear cliente: %w", err)
+		return nil, fmt.Errorf("azblob: create client: %w", err)
 	}
 
 	timeout := cfg.RequestTimeout
@@ -82,10 +82,10 @@ func New(cfg Config) (*Store, error) {
 	return &Store{client: client, timeout: timeout}, nil
 }
 
-// EnsureContainer crea el contenedor si no existe. Es idempotente.
+// EnsureContainer creates the container if it does not exist. It is idempotent.
 func (s *Store) EnsureContainer(ctx context.Context, container string) error {
 	if strings.TrimSpace(container) == "" {
-		return fmt.Errorf("%w: nombre de contenedor vacío", storage.ErrInvalidArgument)
+		return fmt.Errorf("%w: empty container name", storage.ErrInvalidArgument)
 	}
 
 	c, cancel := s.withTimeout(ctx)
@@ -95,19 +95,20 @@ func (s *Store) EnsureContainer(ctx context.Context, container string) error {
 		if isAlreadyExists(err) {
 			return nil
 		}
-		return fmt.Errorf("azblob: crear contenedor %q: %w", container, mapError(err))
+		return fmt.Errorf("azblob: create container %q: %w", container, mapError(err))
 	}
 	return nil
 }
 
-// Put sube un objeto en streaming. Si se declara ContentHash, se verifica
-// contra el contenido realmente subido; si no coincide, el objeto se descarta.
+// Put uploads an object in streaming mode. If ContentHash is declared, it is
+// verified against the content actually uploaded; if it does not match, the
+// object is discarded.
 func (s *Store) Put(ctx context.Context, in storage.PutObjectInput) (storage.ObjectInfo, error) {
 	if err := validateObjectPath(in.Container, in.Name); err != nil {
 		return storage.ObjectInfo{}, err
 	}
 	if in.Body == nil {
-		return storage.ObjectInfo{}, fmt.Errorf("%w: cuerpo del objeto vacío", storage.ErrInvalidArgument)
+		return storage.ObjectInfo{}, fmt.Errorf("%w: empty object body", storage.ErrInvalidArgument)
 	}
 
 	hasher := sha256.New()
@@ -143,19 +144,19 @@ func (s *Store) Put(ctx context.Context, in storage.PutObjectInput) (storage.Obj
 	if err != nil {
 		if in.IfNoneMatch && isPreconditionFailure(err) {
 			return storage.ObjectInfo{}, fmt.Errorf(
-				"%w: el objeto %s/%s ya existe", storage.ErrPreconditionFailed, in.Container, in.Name)
+				"%w: object %s/%s already exists", storage.ErrPreconditionFailed, in.Container, in.Name)
 		}
-		return storage.ObjectInfo{}, fmt.Errorf("azblob: subir %s/%s: %w",
+		return storage.ObjectInfo{}, fmt.Errorf("azblob: upload %s/%s: %w",
 			in.Container, in.Name, mapError(err))
 	}
 
 	computed := hex.EncodeToString(hasher.Sum(nil))
 	if in.ContentHash != "" && !strings.EqualFold(in.ContentHash, computed) {
-		// El contenido no coincide con el hash declarado: se descarta el objeto
-		// para no almacenar datos potencialmente corruptos.
+		// The content does not match the declared hash: the object is discarded
+		// so as not to store potentially corrupt data.
 		_ = s.Delete(context.WithoutCancel(ctx), in.Container, in.Name)
 		return storage.ObjectInfo{}, fmt.Errorf(
-			"%w: el hash declarado no coincide con el contenido subido en %s/%s",
+			"%w: the declared hash does not match the uploaded content at %s/%s",
 			storage.ErrInvalidArgument, in.Container, in.Name)
 	}
 
@@ -169,11 +170,11 @@ func (s *Store) Put(ctx context.Context, in storage.PutObjectInput) (storage.Obj
 		Metadata:     echoMetadata(in.Metadata, in.ContentHash),
 	}
 	if info.Size <= 0 {
-		// El tamaño no se conocía al subir en streaming; se consulta para
-		// devolver un dato real en lugar de un valor inventado.
+		// The size was not known when uploading in streaming mode; it is queried
+		// to return a real value instead of a made-up one.
 		stat, statErr := s.Stat(ctx, in.Container, in.Name)
 		if statErr != nil {
-			return storage.ObjectInfo{}, fmt.Errorf("azblob: verificar %s/%s tras subir: %w",
+			return storage.ObjectInfo{}, fmt.Errorf("azblob: verify %s/%s after upload: %w",
 				in.Container, in.Name, statErr)
 		}
 		info.Size = stat.Size
@@ -182,9 +183,9 @@ func (s *Store) Put(ctx context.Context, in storage.PutObjectInput) (storage.Obj
 	return info, nil
 }
 
-// echoMetadata reconstruye los metadatos efectivamente almacenados a partir de
-// los enviados en la subida, sin depender de la respuesta del SDK (que no los
-// devuelve en UploadStream).
+// echoMetadata rebuilds the metadata actually stored from the ones sent in the
+// upload, without depending on the SDK response (which does not return them in
+// UploadStream).
 func echoMetadata(meta map[string]string, contentHash string) map[string]string {
 	if len(meta) == 0 && contentHash == "" {
 		return nil
@@ -199,7 +200,7 @@ func echoMetadata(meta map[string]string, contentHash string) map[string]string 
 	return out
 }
 
-// Get descarga un objeto devolviendo un lector en streaming.
+// Get downloads an object returning a streaming reader.
 func (s *Store) Get(ctx context.Context, container, name string) (storage.ObjectReader, error) {
 	if err := validateObjectPath(container, name); err != nil {
 		return storage.ObjectReader{}, err
@@ -210,7 +211,7 @@ func (s *Store) Get(ctx context.Context, container, name string) (storage.Object
 	resp, err := s.client.DownloadStream(c, container, name, nil)
 	if err != nil {
 		cancel()
-		return storage.ObjectReader{}, fmt.Errorf("azblob: descargar %s/%s: %w",
+		return storage.ObjectReader{}, fmt.Errorf("azblob: download %s/%s: %w",
 			container, name, mapError(err))
 	}
 
@@ -239,7 +240,7 @@ func (b *downloadBody) Close() error {
 	return b.ReadCloser.Close()
 }
 
-// Stat devuelve los metadatos de un objeto sin descargar su contenido.
+// Stat returns the metadata of an object without downloading its content.
 func (s *Store) Stat(ctx context.Context, container, name string) (storage.ObjectInfo, error) {
 	if err := validateObjectPath(container, name); err != nil {
 		return storage.ObjectInfo{}, err
@@ -250,7 +251,7 @@ func (s *Store) Stat(ctx context.Context, container, name string) (storage.Objec
 
 	props, err := s.blobClient(container, name).GetProperties(c, nil)
 	if err != nil {
-		return storage.ObjectInfo{}, fmt.Errorf("azblob: metadatos de %s/%s: %w",
+		return storage.ObjectInfo{}, fmt.Errorf("azblob: metadata of %s/%s: %w",
 			container, name, mapError(err))
 	}
 
@@ -265,7 +266,7 @@ func (s *Store) Stat(ctx context.Context, container, name string) (storage.Objec
 	}, nil
 }
 
-// Exists indica si un objeto existe.
+// Exists indicates whether an object exists.
 func (s *Store) Exists(ctx context.Context, container, name string) (bool, error) {
 	_, err := s.Stat(ctx, container, name)
 	if err == nil {
@@ -277,7 +278,7 @@ func (s *Store) Exists(ctx context.Context, container, name string) (bool, error
 	return false, err
 }
 
-// Delete elimina un objeto. Es idempotente.
+// Delete removes an object. It is idempotent.
 func (s *Store) Delete(ctx context.Context, container, name string) error {
 	if err := validateObjectPath(container, name); err != nil {
 		return err
@@ -290,15 +291,15 @@ func (s *Store) Delete(ctx context.Context, container, name string) error {
 		if errors.Is(mapError(err), storage.ErrNotFound) {
 			return nil
 		}
-		return fmt.Errorf("azblob: eliminar %s/%s: %w", container, name, mapError(err))
+		return fmt.Errorf("azblob: delete %s/%s: %w", container, name, mapError(err))
 	}
 	return nil
 }
 
-// List enumera objetos por prefijo con paginación por marca de continuación.
+// List enumerates objects by prefix with continuation marker pagination.
 func (s *Store) List(ctx context.Context, in storage.ListOptions) (storage.ListResult, error) {
 	if strings.TrimSpace(in.Container) == "" {
-		return storage.ListResult{}, fmt.Errorf("%w: nombre de contenedor vacío", storage.ErrInvalidArgument)
+		return storage.ListResult{}, fmt.Errorf("%w: empty container name", storage.ErrInvalidArgument)
 	}
 
 	opts := &azblob.ListBlobsFlatOptions{
@@ -324,7 +325,7 @@ func (s *Store) List(ctx context.Context, in storage.ListOptions) (storage.ListR
 
 	page, err := pager.NextPage(c)
 	if err != nil {
-		return storage.ListResult{}, fmt.Errorf("azblob: listar %q: %w", in.Container, mapError(err))
+		return storage.ListResult{}, fmt.Errorf("azblob: list %q: %w", in.Container, mapError(err))
 	}
 
 	result := storage.ListResult{Items: make([]storage.ObjectInfo, 0, len(page.Segment.BlobItems))}
@@ -345,7 +346,7 @@ func (s *Store) List(ctx context.Context, in storage.ListOptions) (storage.ListR
 	return result, nil
 }
 
-// Ping comprueba la disponibilidad del servicio de Blob Storage.
+// Ping checks the availability of the Blob Storage service.
 func (s *Store) Ping(ctx context.Context) error {
 	c, cancel := s.withTimeout(ctx)
 	defer cancel()
@@ -356,7 +357,7 @@ func (s *Store) Ping(ctx context.Context) error {
 	return nil
 }
 
-// --- internos ---
+// --- internals ---
 
 func (s *Store) withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
 	if s.timeout <= 0 {
@@ -369,22 +370,22 @@ func (s *Store) blobClient(container, name string) *sdkblob.Client {
 	return s.client.ServiceClient().NewContainerClient(container).NewBlobClient(name)
 }
 
-// validateObjectPath evita rutas ambiguas o intentos de escape de contenedor.
+// validateObjectPath prevents ambiguous paths or container escape attempts.
 func validateObjectPath(container, name string) error {
 	if strings.TrimSpace(container) == "" {
-		return fmt.Errorf("%w: nombre de contenedor vacío", storage.ErrInvalidArgument)
+		return fmt.Errorf("%w: empty container name", storage.ErrInvalidArgument)
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return fmt.Errorf("%w: nombre de objeto vacío", storage.ErrInvalidArgument)
+		return fmt.Errorf("%w: empty object name", storage.ErrInvalidArgument)
 	}
 	if strings.HasPrefix(name, "/") || strings.Contains(name, "..") {
-		return fmt.Errorf("%w: nombre de objeto no válido %q", storage.ErrInvalidArgument, name)
+		return fmt.Errorf("%w: invalid object name %q", storage.ErrInvalidArgument, name)
 	}
 	return nil
 }
 
-// mapError traduce los errores del SDK a errores de dominio.
+// mapError translates the SDK errors into domain errors.
 func mapError(err error) error {
 	if err == nil {
 		return nil
@@ -420,8 +421,8 @@ func isPreconditionFailure(err error) bool {
 	if respErr.StatusCode == http.StatusPreconditionFailed {
 		return true
 	}
-	// Azurite devuelve 409 BlobAlreadyExists ante If-None-Match cuando el
-	// objeto ya existe.
+	// Azurite returns 409 BlobAlreadyExists on If-None-Match when the
+	// object already exists.
 	return respErr.StatusCode == http.StatusConflict &&
 		strings.Contains(strings.ToLower(respErr.ErrorCode), "alreadyexists")
 }

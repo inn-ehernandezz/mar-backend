@@ -2,10 +2,10 @@ package storage
 
 import "context"
 
-// Distance es la métrica de similitud de un espacio vectorial.
+// Distance is the similarity metric of a vector space.
 type Distance int
 
-// Métricas de similitud soportadas.
+// Supported similarity metrics.
 const (
 	DistanceUnspecified Distance = iota
 	DistanceCosine
@@ -14,18 +14,18 @@ const (
 	DistanceManhattan
 )
 
-// VectorParams describe la configuración de un vector nombrado.
+// VectorParams describes the configuration of a named vector.
 type VectorParams struct {
-	// Size es la dimensión del vector. Debe ser mayor que cero.
+	// Size is the dimension of the vector. It must be greater than zero.
 	Size uint64
-	// Distance es la métrica de similitud.
+	// Distance is the similarity metric.
 	Distance Distance
 }
 
-// PayloadIndexType es el tipo de índice de payload.
+// PayloadIndexType is the payload index type.
 type PayloadIndexType int
 
-// Tipos de índice de payload soportados.
+// Supported payload index types.
 const (
 	IndexKeyword PayloadIndexType = iota
 	IndexInteger
@@ -34,63 +34,61 @@ const (
 	IndexDatetime
 )
 
-// PayloadIndex describe un índice sobre un campo del payload.
+// PayloadIndex describes an index on a payload field.
 type PayloadIndex struct {
 	Field string
 	Type  PayloadIndexType
 }
 
-// CollectionSpec describe el esquema deseado de una colección vectorial.
+// CollectionSpec describes the desired schema of a vector collection.
 type CollectionSpec struct {
 	Name string
-	// Vectors asocia un nombre lógico de vector con sus parámetros. Una
-	// colección puede tener varios vectores nombrados (dense, sparse, etc.).
+	// Vectors associates a logical vector name with its parameters. A
+	// collection can have several named vectors (dense, sparse, etc.).
 	Vectors map[string]VectorParams
-	// Indexes son los índices de payload que deben existir.
+	// Indexes are the payload indexes that must exist.
 	Indexes []PayloadIndex
 }
 
-// CollectionInfo describe el esquema real de una colección existente.
+// CollectionInfo describes the actual schema of an existing collection.
 type CollectionInfo struct {
 	Name string
-	// VectorSizes asocia el nombre del vector con su dimensión real.
+	// VectorSizes associates the vector name with its actual dimension.
 	VectorSizes map[string]uint64
-	// VectorDistances asocia el nombre del vector con su métrica real.
+	// VectorDistances associates the vector name with its actual metric.
 	VectorDistances map[string]Distance
 }
 
-// VectorPoint es un punto del índice vectorial.
+// VectorPoint is a point in the vector index.
 type VectorPoint struct {
-	// ID es el identificador del punto. Debe ser determinista para garantizar
-	// la idempotencia de las reinserciones.
+	// ID is the point identifier. It must be deterministic to guarantee
+	// the idempotency of reinsertions.
 	ID string
-	// Vectors asocia un nombre de vector con sus valores.
+	// Vectors associates a vector name with its values.
 	Vectors map[string][]float32
-	// Payload son los metadatos del punto.
+	// Payload is the point metadata.
 	Payload map[string]any
 }
 
-// FieldMatch es una condición de igualdad sobre un campo del payload.
+// FieldMatch is an equality condition on a payload field.
 type FieldMatch struct {
 	Field string
 	Value string
 }
 
-// Filter es un filtro por metadatos. Solo se soporta igualdad, que es lo que
-// necesitan los patrones de acceso actuales (aislamiento por tenant y borrado
-// por recurso).
+// Filter is a metadata filter. Only equality is supported, which is what the
+// current access patterns need (tenant isolation and deletion by resource).
 type Filter struct {
-	// Must exige que todas las condiciones se cumplan.
+	// Must requires all conditions to be met.
 	Must []FieldMatch
-	// Should exige que al menos una condición se cumpla cuando hay condiciones.
+	// Should requires at least one condition to be met when there are conditions.
 	Should []FieldMatch
-	// MustNot exige que ninguna condición se cumpla.
+	// MustNot requires no condition to be met.
 	MustNot []FieldMatch
 }
 
-// TenantFilter construye el filtro que aísla un tenant. Es el mecanismo
-// obligatorio para garantizar el aislamiento en las operaciones sobre el
-// índice vectorial.
+// TenantFilter builds the filter that isolates a tenant. It is the mandatory
+// mechanism to guarantee isolation in operations on the vector index.
 func TenantFilter(tenantID string, extra ...FieldMatch) *Filter {
 	must := make([]FieldMatch, 0, 1+len(extra))
 	must = append(must, FieldMatch{Field: FieldTenantID, Value: tenantID})
@@ -98,27 +96,27 @@ func TenantFilter(tenantID string, extra ...FieldMatch) *Filter {
 	return &Filter{Must: must}
 }
 
-// ScoredPoint es un punto devuelto por una búsqueda, con su puntuación.
+// ScoredPoint is a point returned by a search, with its score.
 type ScoredPoint struct {
 	ID      string
 	Score   float32
 	Payload map[string]any
 }
 
-// SearchQuery describe una búsqueda por similitud.
+// SearchQuery describes a similarity search.
 type SearchQuery struct {
-	// VectorName identifica el vector nombrado a usar. Si está vacío se usa el
-	// vector por defecto de la colección.
+	// VectorName identifies the named vector to use. If empty, the collection's
+	// default vector is used.
 	VectorName string
 	Vector     []float32
 	Limit      uint64
 	Offset     uint64
 	Filter     *Filter
-	// WithPayload solicita incluir el payload en los resultados.
+	// WithPayload requests including the payload in the results.
 	WithPayload bool
 }
 
-// ScrollQuery describe una enumeración paginada de puntos.
+// ScrollQuery describes a paginated enumeration of points.
 type ScrollQuery struct {
 	Limit       uint32
 	Offset      string
@@ -126,38 +124,38 @@ type ScrollQuery struct {
 	WithPayload bool
 }
 
-// ScrollResult es el resultado paginado de una enumeración.
+// ScrollResult is the paginated result of an enumeration.
 type ScrollResult struct {
 	Points []VectorPoint
-	// NextOffset es el desplazamiento para la siguiente página. Vacío si no hay
-	// más resultados.
+	// NextOffset is the offset for the next page. Empty if there are no more
+	// results.
 	NextOffset string
 }
 
-// VectorStore es el puerto de índice vectorial. Cada colección corresponde a un
-// modelo de embeddings; nunca se comparan vectores de modelos distintos.
+// VectorStore is the vector index port. Each collection corresponds to an
+// embedding model; vectors from different models are never compared.
 type VectorStore interface {
-	// Ping comprueba la disponibilidad del servicio vectorial.
+	// Ping checks the availability of the vector service.
 	Ping(ctx context.Context) error
-	// EnsureCollection crea la colección de forma idempotente y valida que una
-	// colección existente sea compatible. Nunca elimina ni modifica una
-	// colección incompatible: devuelve ErrIncompatibleCollection.
+	// EnsureCollection creates the collection idempotently and validates that an
+	// existing collection is compatible. It never deletes nor modifies an
+	// incompatible collection: it returns ErrIncompatibleCollection.
 	EnsureCollection(ctx context.Context, spec CollectionSpec) (CollectionInfo, error)
-	// Upsert inserta o actualiza puntos de forma idempotente.
+	// Upsert inserts or updates points idempotently.
 	Upsert(ctx context.Context, collection string, points []VectorPoint) error
-	// Get recupera puntos por identificador.
+	// Get retrieves points by identifier.
 	Get(ctx context.Context, collection string, ids []string) ([]VectorPoint, error)
-	// Search devuelve los puntos más similares al vector de consulta.
+	// Search returns the points most similar to the query vector.
 	Search(ctx context.Context, collection string, query SearchQuery) ([]ScoredPoint, error)
-	// DeleteByIDs elimina puntos por identificador.
+	// DeleteByIDs deletes points by identifier.
 	DeleteByIDs(ctx context.Context, collection string, ids []string) error
-	// DeleteByFilter elimina los puntos que cumplen el filtro y devuelve cuántos
-	// se eliminaron.
+	// DeleteByFilter deletes the points that match the filter and returns how many
+	// were deleted.
 	DeleteByFilter(ctx context.Context, collection string, filter Filter) (uint64, error)
-	// Scroll enumera puntos de forma paginada.
+	// Scroll enumerates points in a paginated way.
 	Scroll(ctx context.Context, collection string, query ScrollQuery) (ScrollResult, error)
-	// Count cuenta los puntos que cumplen el filtro.
+	// Count counts the points that match the filter.
 	Count(ctx context.Context, collection string, filter *Filter) (uint64, error)
-	// Close libera los recursos del cliente.
+	// Close releases the client resources.
 	Close() error
 }

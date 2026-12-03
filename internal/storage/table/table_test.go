@@ -20,8 +20,8 @@ func env(key, def string) string {
 	return def
 }
 
-// newTestStore construye el adaptador contra el Azurite local y omite la prueba
-// si el servicio no está disponible.
+// newTestStore builds the adapter against the local Azurite and skips the test
+// if the service is not available.
 func newTestStore(t *testing.T) *Store {
 	t.Helper()
 
@@ -35,22 +35,22 @@ func newTestStore(t *testing.T) *Store {
 		RequestTimeout:   10 * time.Second,
 	})
 	if err != nil {
-		t.Fatalf("crear adaptador de Table: %v", err)
+		t.Fatalf("create Table adapter: %v", err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := store.Ping(ctx); err != nil {
-		t.Skipf("Table Storage no disponible (%v); se omite la prueba de integración", err)
+		t.Skipf("Table Storage unavailable (%v); skipping integration test", err)
 	}
 	if err := store.EnsureSchema(ctx); err != nil {
-		t.Fatalf("preparar esquema: %v", err)
+		t.Fatalf("prepare schema: %v", err)
 	}
 	return store
 }
 
-// tenantID genera un identificador de tenant único por prueba para aislar los
-// datos y permitir ejecuciones repetidas.
+// tenantID generates a tenant identifier unique per test to isolate the
+// data and allow repeated runs.
 func tenantID(t *testing.T) string {
 	t.Helper()
 	return fmt.Sprintf("tenant-%s-%d", t.Name(), time.Now().UnixNano())
@@ -73,7 +73,7 @@ func TestTable_EnsureSchemaIsIdempotent(t *testing.T) {
 	store := newTestStore(t)
 	for i := 0; i < 2; i++ {
 		if err := store.EnsureSchema(context.Background()); err != nil {
-			t.Fatalf("EnsureSchema (intento %d): %v", i+1, err)
+			t.Fatalf("EnsureSchema (attempt %d): %v", i+1, err)
 		}
 	}
 }
@@ -89,23 +89,23 @@ func TestResourceRepository_CreateGetUpdate(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	if created.ETag == "" {
-		t.Fatal("Create no devolvió ETag")
+		t.Fatal("Create did not return an ETag")
 	}
 	if created.CreatedAt.IsZero() || created.UpdatedAt.IsZero() {
-		t.Error("Create no asignó marcas de tiempo")
+		t.Error("Create did not set timestamps")
 	}
 	if created.SchemaVersion != storage.EntitySchemaVersion {
-		t.Errorf("SchemaVersion = %d; se esperaba %d", created.SchemaVersion, storage.EntitySchemaVersion)
+		t.Errorf("SchemaVersion = %d; expected %d", created.SchemaVersion, storage.EntitySchemaVersion)
 	}
 
-	// Crear de nuevo con el mismo identificador es idempotente y no modifica el
-	// registro existente.
+	// Creating again with the same identifier is idempotent and does not modify
+	// the existing record.
 	again, err := repo.Create(ctx, sampleResource(tenant, "res-1"))
 	if err != nil {
-		t.Fatalf("Create idempotente: %v", err)
+		t.Fatalf("Idempotent Create: %v", err)
 	}
 	if again.FileName != created.FileName {
-		t.Errorf("el registro existente se modificó: FileName = %q", again.FileName)
+		t.Errorf("the existing record was modified: FileName = %q", again.FileName)
 	}
 
 	got, err := repo.Get(ctx, tenant, "res-1")
@@ -113,7 +113,7 @@ func TestResourceRepository_CreateGetUpdate(t *testing.T) {
 		t.Fatalf("Get: %v", err)
 	}
 	if got.ResourceID != "res-1" || got.BlobPath != created.BlobPath {
-		t.Errorf("Get devolvió un recurso inesperado: %+v", got)
+		t.Errorf("Get returned an unexpected resource: %+v", got)
 	}
 
 	got.Status = storage.ResourceStored
@@ -122,23 +122,23 @@ func TestResourceRepository_CreateGetUpdate(t *testing.T) {
 		t.Fatalf("Update: %v", err)
 	}
 	if updated.Status != storage.ResourceStored {
-		t.Errorf("Status = %q; se esperaba STORED", updated.Status)
+		t.Errorf("Status = %q; expected STORED", updated.Status)
 	}
 	if updated.ETag == got.ETag {
-		t.Error("el ETag no cambió tras actualizar")
+		t.Error("the ETag did not change after update")
 	}
 
-	// Un ETag obsoleto debe provocar un conflicto de concurrencia.
+	// A stale ETag must cause a concurrency conflict.
 	updated.FileName = "otro.pdf"
 	if _, err := repo.Update(ctx, updated, got.ETag); !errors.Is(err, storage.ErrConflict) {
-		t.Fatalf("Update con ETag obsoleto, error = %v; se esperaba ErrConflict", err)
+		t.Fatalf("Update with stale ETag, error = %v; expected ErrConflict", err)
 	}
 }
 
 func TestResourceRepository_GetNotFound(t *testing.T) {
 	store := newTestStore(t)
 	if _, err := store.Resources().Get(context.Background(), tenantID(t), "inexistente"); !errors.Is(err, storage.ErrNotFound) {
-		t.Fatalf("error = %v; se esperaba ErrNotFound", err)
+		t.Fatalf("error = %v; expected ErrNotFound", err)
 	}
 }
 
@@ -165,20 +165,20 @@ func TestResourceRepository_ListPaginationAndTenantIsolation(t *testing.T) {
 		t.Fatalf("List: %v", err)
 	}
 	if len(page.Items) != 2 {
-		t.Fatalf("primera página con %d elementos; se esperaban 2", len(page.Items))
+		t.Fatalf("first page with %d items; expected 2", len(page.Items))
 	}
 	for _, item := range page.Items {
 		if item.TenantID != tenantA {
-			t.Errorf("el listado devolvió un recurso de otro tenant: %q", item.TenantID)
+			t.Errorf("the listing returned a resource from another tenant: %q", item.TenantID)
 		}
 	}
 
 	rest, err := repo.List(ctx, storage.ResourceQuery{TenantID: tenantA, Limit: 2, Continuation: page.Continuation})
 	if err != nil {
-		t.Fatalf("List (página 2): %v", err)
+		t.Fatalf("List (page 2): %v", err)
 	}
 	if len(rest.Items) != 1 {
-		t.Errorf("segunda página con %d elementos; se esperaba 1", len(rest.Items))
+		t.Errorf("second page with %d items; expected 1", len(rest.Items))
 	}
 }
 
@@ -186,7 +186,7 @@ func TestResourceRepository_RequiresTenant(t *testing.T) {
 	store := newTestStore(t)
 	_, err := store.Resources().List(context.Background(), storage.ResourceQuery{})
 	if !errors.Is(err, storage.ErrInvalidArgument) {
-		t.Fatalf("error = %v; se esperaba ErrInvalidArgument", err)
+		t.Fatalf("error = %v; expected ErrInvalidArgument", err)
 	}
 }
 
@@ -211,13 +211,13 @@ func TestJobRepository_Transitions(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 
-	// PENDING → PROCESSING no está permitido: debe pasar por QUEUED.
+	// PENDING → PROCESSING is not allowed: it must go through QUEUED.
 	job.Status = storage.JobProcessing
 	if _, err := repo.Update(ctx, job, job.ETag); !errors.Is(err, storage.ErrInvalidTransition) {
-		t.Fatalf("transición PENDING→PROCESSING, error = %v; se esperaba ErrInvalidTransition", err)
+		t.Fatalf("transition PENDING→PROCESSING, error = %v; expected ErrInvalidTransition", err)
 	}
 
-	// Secuencia válida: PENDING → QUEUED → PROCESSING → COMPLETED.
+	// Valid sequence: PENDING → QUEUED → PROCESSING → COMPLETED.
 	for _, next := range []storage.JobStatus{storage.JobQueued, storage.JobProcessing, storage.JobCompleted} {
 		current, err := repo.Get(ctx, tenant, "job-1")
 		if err != nil {
@@ -225,18 +225,18 @@ func TestJobRepository_Transitions(t *testing.T) {
 		}
 		current.Status = next
 		if _, err := repo.Update(ctx, current, current.ETag); err != nil {
-			t.Fatalf("transición a %s: %v", next, err)
+			t.Fatalf("transition to %s: %v", next, err)
 		}
 	}
 
-	// COMPLETED es terminal: no admite salida.
+	// COMPLETED is terminal: it allows no exit.
 	completed, err := repo.Get(ctx, tenant, "job-1")
 	if err != nil {
-		t.Fatalf("Get final: %v", err)
+		t.Fatalf("Final Get: %v", err)
 	}
 	completed.Status = storage.JobProcessing
 	if _, err := repo.Update(ctx, completed, completed.ETag); !errors.Is(err, storage.ErrInvalidTransition) {
-		t.Fatalf("transición desde estado terminal, error = %v; se esperaba ErrInvalidTransition", err)
+		t.Fatalf("transition from a terminal state, error = %v; expected ErrInvalidTransition", err)
 	}
 }
 
@@ -245,7 +245,7 @@ func TestJobRepository_CreateRejectsInvalidProgress(t *testing.T) {
 	job := sampleJob(tenantID(t), "job-x", "res-x", storage.JobProcessing)
 	job.Progress = 150
 	if _, err := store.Jobs().Create(context.Background(), job); !errors.Is(err, storage.ErrInvalidArgument) {
-		t.Fatalf("error = %v; se esperaba ErrInvalidArgument", err)
+		t.Fatalf("error = %v; expected ErrInvalidArgument", err)
 	}
 }
 
@@ -267,17 +267,17 @@ func TestJobRepository_ListWithFilters(t *testing.T) {
 
 	byResource, err := repo.List(ctx, storage.JobQuery{TenantID: tenant, ResourceID: "res-1"})
 	if err != nil {
-		t.Fatalf("List por recurso: %v", err)
+		t.Fatalf("List by resource: %v", err)
 	}
 	if len(byResource.Items) != 2 {
-		t.Errorf("List por recurso devolvió %d elementos; se esperaban 2", len(byResource.Items))
+		t.Errorf("List by resource returned %d items; expected 2", len(byResource.Items))
 	}
 
 	byStatus, err := repo.List(ctx, storage.JobQuery{TenantID: tenant, Status: storage.JobPending})
 	if err != nil {
-		t.Fatalf("List por estado: %v", err)
+		t.Fatalf("List by status: %v", err)
 	}
 	if len(byStatus.Items) != 2 {
-		t.Errorf("List por estado devolvió %d elementos; se esperaban 2", len(byStatus.Items))
+		t.Errorf("List by status returned %d items; expected 2", len(byStatus.Items))
 	}
 }

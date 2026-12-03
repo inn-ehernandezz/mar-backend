@@ -1,5 +1,5 @@
-// Comando api: servidor HTTP de MAR. Compone las dependencias de la fase
-// actual y gestiona el ciclo de vida con cierre ordenado.
+// Command api: MAR HTTP server. It wires up the dependencies of the current
+// phase and manages the lifecycle with graceful shutdown.
 package main
 
 import (
@@ -13,14 +13,14 @@ import (
 	"syscall"
 	"time"
 
-	"mar-backend/internal/documents"
+	"mar-backend/internal/api"
 	"mar-backend/internal/ingestion"
+	"mar-backend/internal/platform/accelerator"
 	"mar-backend/internal/platform/config"
 	"mar-backend/internal/platform/health"
-	"mar-backend/internal/platform/httpapi"
-	"mar-backend/internal/platform/inference"
 	"mar-backend/internal/platform/logging"
 	"mar-backend/internal/platform/servicebus"
+	"mar-backend/internal/processing"
 	"mar-backend/internal/rag"
 )
 
@@ -34,7 +34,7 @@ func main() {
 func run() error {
 	cfg, err := config.Load()
 	if err != nil {
-		return fmt.Errorf("configuración inválida: %w", err)
+		return fmt.Errorf("invalid configuration: %w", err)
 	}
 
 	logger := logging.New(logging.Config{
@@ -44,10 +44,10 @@ func run() error {
 		Env:         cfg.Env,
 	}, os.Stdout)
 
-	logger.Info("iniciando servicio", slog.Any("config", cfg.SafeSummary()))
+	logger.Info("starting service", slog.Any("config", cfg.SafeSummary()))
 
-	// Registro de disponibilidad con las dependencias obligatorias de la Fase 2
-	// (Qdrant, Blob y Table). Si alguna no responde, /health/ready devuelve 503.
+	// Availability registry with the mandatory dependencies of Phase 2
+	// (Qdrant, Blob and Table). If any does not respond, /health/ready returns 503.
 	checks := health.NewRegistry(5 * time.Second)
 
 	deps, err := buildDependencies(cfg, checks)
@@ -56,13 +56,13 @@ func run() error {
 	}
 	defer func() {
 		if err := deps.Qdrant.Close(); err != nil {
-			logger.Error("cierre del cliente vectorial", slog.String("error", err.Error()))
+			logger.Error("closing vector client", slog.String("error", err.Error()))
 		}
 	}()
 
-	// Inicialización idempotente de contenedores, tablas y colecciones. No es
-	// fatal: si un servicio no está disponible, el arranque continúa y la sonda
-	// de disponibilidad lo refleja.
+	// Idempotent initialization of containers, tables and collections. It is not
+	// fatal: if a service is unavailable, startup continues and the
+	// availability probe reflects it.
 	initCtx, cancelInit := context.WithTimeout(context.Background(), 30*time.Second)
 	ensureStorage(initCtx, cfg, deps, logger)
 	cancelInit()
@@ -73,12 +73,12 @@ func run() error {
 	service := &ingestion.Service{
 		Objects: deps.Blob, Resources: deps.Table.Resources(), Jobs: deps.Table.Jobs(), RawContainer: cfg.Blob.ContainerRaw,
 	}
-	if cfg.Documents.Enabled {
-		service.DocumentsEnabled = true
-		service.Documents = documents.FromConfig(cfg, deps.Blob, service.Resources, deps.Qdrant)
+	if cfg.Processing.Enabled {
+		service.ProcessingEnabled = true
+		service.Processing = processing.FromConfig(cfg, deps.Blob, service.Resources, deps.Qdrant)
 	}
 	var queries *rag.Service
-	if service.Documents != nil && cfg.Inference.Qwen3URL != "" && cfg.Inference.RerankerURL != "" {
+	if service.Processing != nil && cfg.Inference.Qwen3URL != "" && cfg.Inference.RerankerURL != "" {
 		models := cfg.Inference
 		client := &http.Client{
 			Timeout: models.RequestTimeout,
@@ -87,18 +87,18 @@ func run() error {
 			},
 		}
 		queries = &rag.Service{
-			Search: documents.ContextSearch{Pipeline: service.Documents},
+			Search: processing.ContextSearch{Pipeline: service.Processing},
 			Chat: rag.HTTPChat{ModelEndpoint: rag.ModelEndpoint{
 				URL: models.Qwen3URL, Model: models.Qwen3Model, APIKey: models.Qwen3APIKey,
-				Client: client, GPU: inference.NewGPU(models.Qwen3GPUURL, 2), MaxResponseBytes: models.MaxResponseBytes,
+				Client: client, GPU: accelerator.NewGPU(models.Qwen3GPUURL, 2), MaxResponseBytes: models.MaxResponseBytes,
 			}},
 			Ranker: rag.HTTPReranker{ModelEndpoint: rag.ModelEndpoint{
 				URL: models.RerankerURL, Model: models.RerankerModel, APIKey: models.RerankerAPIKey,
-				Client: client, GPU: inference.NewGPU(models.RerankerGPUURL, 1), MaxResponseBytes: models.MaxResponseBytes,
+				Client: client, GPU: accelerator.NewGPU(models.RerankerGPUURL, 1), MaxResponseBytes: models.MaxResponseBytes,
 			}},
 		}
 		if models.Qwen3VisionURL != "" {
-			queries.Photos = service.Documents
+			queries.Photos = service.Processing
 		}
 	}
 	if cfg.Bus.Enabled {
@@ -129,43 +129,43 @@ func run() error {
 		}()
 	}
 
-	router := httpapi.NewRouter(httpapi.RouterDeps{
+	router := api.NewRouter(api.RouterDeps{
 		Config:    cfg,
 		Logger:    logger,
 		Health:    checks,
 		Ingestion: service,
 		Queries:   queries,
 	})
-	server := httpapi.NewServer(cfg, router, logger)
+	server := api.NewServer(cfg, router, logger)
 
 	serveErr := make(chan error, 1)
 	go func() {
-		logger.Info("servidor HTTP escuchando", slog.String("addr", server.Addr()))
+		logger.Info("HTTP server listening", slog.String("addr", server.Addr()))
 		serveErr <- server.ListenAndServe()
 	}()
 
 	select {
 	case err := <-serveErr:
 		if err != nil {
-			return fmt.Errorf("servidor HTTP: %w", err)
+			return fmt.Errorf("HTTP server: %w", err)
 		}
 		return nil
 	case <-ctx.Done():
-		logger.Info("señal de parada recibida; iniciando cierre ordenado")
+		logger.Info("shutdown signal received; starting graceful shutdown")
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
 	defer cancel()
 
 	if err := server.Shutdown(shutdownCtx); err != nil {
-		return fmt.Errorf("cierre ordenado: %w", err)
+		return fmt.Errorf("graceful shutdown: %w", err)
 	}
-	// Se recoge el resultado del servidor ya cerrado para no dejar la goroutine
-	// huérfana.
+	// The result of the already-closed server is collected so as not to leave the
+	// goroutine orphaned.
 	if err := <-serveErr; err != nil && !errors.Is(err, context.Canceled) {
-		return fmt.Errorf("servidor HTTP: %w", err)
+		return fmt.Errorf("HTTP server: %w", err)
 	}
 
-	logger.Info("servicio detenido")
+	logger.Info("service stopped")
 	return nil
 }

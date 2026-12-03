@@ -10,7 +10,7 @@ func TestDefaultsValidateInDevelopment(t *testing.T) {
 	cfg.Env = EnvDevelopment
 
 	if err := cfg.Validate(); err != nil {
-		t.Fatalf("la configuración por defecto debe ser válida en desarrollo: %v", err)
+		t.Fatalf("the default configuration must be valid in development: %v", err)
 	}
 }
 
@@ -24,10 +24,10 @@ func TestValidateRejectsMockInferenceInProduction(t *testing.T) {
 
 	err := cfg.Validate()
 	if err == nil {
-		t.Fatal("se esperaba un error por habilitar inferencia simulada en producción")
+		t.Fatal("expected an error for enabling mock inference in production")
 	}
 	if !strings.Contains(err.Error(), "MAR_INFERENCE_MOCK_ENABLED") {
-		t.Errorf("el error debe mencionar MAR_INFERENCE_MOCK_ENABLED: %v", err)
+		t.Errorf("the error must mention MAR_INFERENCE_MOCK_ENABLED: %v", err)
 	}
 }
 
@@ -36,7 +36,7 @@ func TestValidateRejectsLocalEndpointsInProduction(t *testing.T) {
 	cfg.Env = EnvProduction
 
 	if err := cfg.Validate(); err == nil {
-		t.Fatal("se esperaba un error por usar endpoints locales en producción")
+		t.Fatal("expected an error for using local endpoints in production")
 	}
 }
 
@@ -48,7 +48,7 @@ func TestValidateAcceptsRemoteEndpointsInProduction(t *testing.T) {
 	cfg.Table.Endpoint = "https://acct.table.core.windows.net"
 
 	if err := cfg.Validate(); err != nil {
-		t.Fatalf("la configuración de producción debe ser válida: %v", err)
+		t.Fatalf("the production configuration must be valid: %v", err)
 	}
 }
 
@@ -61,7 +61,7 @@ func TestValidateRejectsDevTenantInProduction(t *testing.T) {
 	cfg.Tenancy.DevTenant = "dev"
 
 	if err := cfg.Validate(); err == nil {
-		t.Fatal("se esperaba un error por definir un tenant de desarrollo en producción")
+		t.Fatal("expected an error for defining a development tenant in production")
 	}
 }
 
@@ -73,7 +73,7 @@ func TestSafeSummaryOmitsSecrets(t *testing.T) {
 	summary := cfg.SafeSummary()
 	for key, value := range summary {
 		if text, ok := value.(string); ok && strings.Contains(text, "secreto-de-prueba") {
-			t.Errorf("el resumen no debe exponer secretos (clave %q)", key)
+			t.Errorf("the summary must not expose secrets (key %q)", key)
 		}
 	}
 }

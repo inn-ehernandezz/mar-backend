@@ -1,6 +1,6 @@
-// Package config carga y valida la configuración del servicio desde variables
-// de entorno. La configuración se valida al arranque: un servicio mal
-// configurado no debe llegar a aceptar tráfico.
+// Package config loads and validates the service configuration from environment
+// variables. The configuration is validated at startup: a misconfigured
+// service must not reach the point of accepting traffic.
 package config
 
 import (
@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Entornos soportados.
+// Supported environments.
 const (
 	EnvDevelopment = "development"
 	EnvTest        = "test"
@@ -22,30 +22,30 @@ const (
 
 const envPrefix = "MAR_"
 
-// Credenciales públicas del emulador Azurite, documentadas por Microsoft para
-// el entorno local. No son secretos y no deben usarse fuera de él.
+// Public credentials of the Azurite emulator, documented by Microsoft for
+// the local environment. They are not secrets and must not be used outside it.
 const (
 	azuriteAccountName = "devstoreaccount1"
 	azuriteAccountKey  = "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw=="
 )
 
-// Config es la configuración completa del servicio.
+// Config is the complete service configuration.
 type Config struct {
 	Env         string
 	ServiceName string
 
-	Server    ServerConfig
-	Log       LogConfig
-	Tenancy   TenancyConfig
-	Qdrant    QdrantConfig
-	Blob      BlobConfig
-	Table     TableConfig
-	Bus       BusConfig
-	Inference InferenceConfig
-	Documents DocumentConfig
+	Server     ServerConfig
+	Log        LogConfig
+	Tenancy    TenancyConfig
+	Qdrant     QdrantConfig
+	Blob       BlobConfig
+	Table      TableConfig
+	Bus        BusConfig
+	Inference  InferenceConfig
+	Processing ProcessingConfig
 }
 
-// ServerConfig agrupa los parámetros del servidor HTTP.
+// ServerConfig groups the HTTP server parameters.
 type ServerConfig struct {
 	Addr              string
 	ReadHeaderTimeout time.Duration
@@ -57,22 +57,22 @@ type ServerConfig struct {
 	MaxBodyBytes      int64
 }
 
-// LogConfig agrupa los parámetros del registro estructurado.
+// LogConfig groups the structured logging parameters.
 type LogConfig struct {
 	Level  string
 	Format string
 }
 
-// TenancyConfig define cómo se resuelve el tenant. Es un punto de extensión:
-// hoy se resuelve por cabecera; cuando los requisitos corporativos de
-// autenticación estén definidos, se sustituirá la implementación.
+// TenancyConfig defines how the tenant is resolved. It is an extension point:
+// today it is resolved by header; once the corporate authentication
+// requirements are defined, the implementation will be replaced.
 type TenancyConfig struct {
 	Header        string
 	RequireHeader bool
 	DevTenant     string
 }
 
-// QdrantConfig describe la conexión y las colecciones vectoriales.
+// QdrantConfig describes the connection and the vector collections.
 type QdrantConfig struct {
 	URL    string
 	APIKey string
@@ -88,7 +88,7 @@ type QdrantConfig struct {
 	RequestTimeout time.Duration
 }
 
-// BlobConfig describe Azure Blob Storage y sus contenedores.
+// BlobConfig describes Azure Blob Storage and its containers.
 type BlobConfig struct {
 	ConnectionString string
 	Endpoint         string
@@ -103,23 +103,23 @@ type BlobConfig struct {
 	RequestTimeout time.Duration
 }
 
-// TableConfig describe Azure Table Storage y la tabla de trabajos.
+// TableConfig describes Azure Table Storage and the jobs table.
 type TableConfig struct {
 	ConnectionString string
 	Endpoint         string
 	AccountName      string
 	AccountKey       string
 
-	// TableResources y TableJobs son las tablas de Table Storage. La tabla de
-	// trabajos alojará también las entidades `outbox` en la misma partición,
-	// requisito del patrón outbox (ver ADR 0002 y ADR 0006).
+	// TableResources and TableJobs are the Table Storage tables. The jobs table
+	// will also host the `outbox` entities in the same partition, a
+	// requirement of the outbox pattern (see ADR 0002 and ADR 0006).
 	TableResources string
 	TableJobs      string
 
 	RequestTimeout time.Duration
 }
 
-// BusConfig describe Azure Service Bus.
+// BusConfig describes Azure Service Bus.
 type BusConfig struct {
 	ConnectionString   string
 	Enabled            bool
@@ -130,16 +130,16 @@ type BusConfig struct {
 	MaxConcurrent      int
 }
 
-type DocumentConfig struct {
+type ProcessingConfig struct {
 	Enabled       bool
 	ExtractorURL  string
 	ModelRevision string
 }
 
-// InferenceConfig describe los endpoints de los motores de inferencia.
-// Los nombres son lógicos: cambiar de motor no afecta a la lógica de negocio.
+// InferenceConfig describes the endpoints of the inference engines.
+// The names are logical: changing engines does not affect the business logic.
 type InferenceConfig struct {
-	// MockEnabled habilita adaptadores de desarrollo. Nunca en producción.
+	// MockEnabled enables development adapters. Never in production.
 	MockEnabled bool
 
 	Qwen3URL         string
@@ -159,7 +159,7 @@ type InferenceConfig struct {
 	MaxResponseBytes int64
 }
 
-// Load construye la configuración desde el entorno y la valida.
+// Load builds the configuration from the environment and validates it.
 func Load() (Config, error) {
 	cfg := defaults()
 
@@ -218,9 +218,9 @@ func Load() (Config, error) {
 	cfg.Bus.TopicNotifications = getString("MAR_SERVICEBUS_TOPIC_NOTIFICATIONS", cfg.Bus.TopicNotifications)
 	cfg.Bus.MaxConcurrent = getInt("MAR_SERVICEBUS_MAX_CONCURRENT", cfg.Bus.MaxConcurrent)
 
-	cfg.Documents.Enabled = getBool("MAR_DOCUMENTS_ENABLED", cfg.Documents.Enabled)
-	cfg.Documents.ExtractorURL = getString("MAR_DOCUMENT_EXTRACTOR_URL", cfg.Documents.ExtractorURL)
-	cfg.Documents.ModelRevision = getString("MAR_MODEL_BGE_M3_REVISION", cfg.Documents.ModelRevision)
+	cfg.Processing.Enabled = getBool("MAR_PROCESSING_ENABLED", cfg.Processing.Enabled)
+	cfg.Processing.ExtractorURL = getString("MAR_PROCESSING_EXTRACTOR_URL", cfg.Processing.ExtractorURL)
+	cfg.Processing.ModelRevision = getString("MAR_MODEL_BGE_M3_REVISION", cfg.Processing.ModelRevision)
 	cfg.Inference.MockEnabled = getBool("MAR_INFERENCE_MOCK_ENABLED", cfg.Inference.MockEnabled)
 	cfg.Inference.Qwen3URL = getString("MAR_MODEL_QWEN3_URL", cfg.Inference.Qwen3URL)
 	cfg.Inference.Qwen3GPUURL = getString("MAR_MODEL_QWEN3_GPU_URL", cfg.Inference.Qwen3GPUURL)
@@ -266,7 +266,7 @@ func defaults() Config {
 		Qdrant: QdrantConfig{
 			URL:                      "http://localhost:6334",
 			TextCollection:           "text_embeddings",
-			TextCollectionVectorSize: 1024, // BGE-M3 (confirmado)
+			TextCollectionVectorSize: 1024, // BGE-M3 (confirmed)
 			VisualCollection:         "visual_embeddings",
 			ConnectTimeout:           5 * time.Second,
 			RequestTimeout:           30 * time.Second,
@@ -304,24 +304,24 @@ func defaults() Config {
 	}
 }
 
-// Validate comprueba la coherencia de la configuración. Devuelve todos los
-// problemas encontrados, no solo el primero.
+// Validate checks the coherence of the configuration. It returns all the
+// problems found, not just the first one.
 func (c Config) Validate() error {
 	var errs []error
 
 	switch c.Env {
 	case EnvDevelopment, EnvTest, EnvProduction:
 	default:
-		errs = append(errs, fmt.Errorf("MAR_ENV debe ser %q, %q o %q; valor recibido: %q",
+		errs = append(errs, fmt.Errorf("MAR_ENV must be %q, %q or %q; received value: %q",
 			EnvDevelopment, EnvTest, EnvProduction, c.Env))
 	}
 	if strings.TrimSpace(c.ServiceName) == "" {
-		errs = append(errs, errors.New("MAR_SERVICE_NAME no puede estar vacío"))
+		errs = append(errs, errors.New("MAR_SERVICE_NAME must not be empty"))
 	}
 
-	// Servidor.
+	// Server.
 	if strings.TrimSpace(c.Server.Addr) == "" {
-		errs = append(errs, errors.New("MAR_HTTP_ADDR no puede estar vacío"))
+		errs = append(errs, errors.New("MAR_HTTP_ADDR must not be empty"))
 	}
 	errs = append(errs, requirePositiveDuration("MAR_HTTP_READ_HEADER_TIMEOUT", c.Server.ReadHeaderTimeout))
 	errs = append(errs, requirePositiveDuration("MAR_HTTP_READ_TIMEOUT", c.Server.ReadTimeout))
@@ -330,49 +330,49 @@ func (c Config) Validate() error {
 	errs = append(errs, requirePositiveDuration("MAR_HTTP_SHUTDOWN_TIMEOUT", c.Server.ShutdownTimeout))
 	errs = append(errs, requirePositiveDuration("MAR_HTTP_REQUEST_TIMEOUT", c.Server.RequestTimeout))
 	if c.Server.MaxBodyBytes <= 0 {
-		errs = append(errs, errors.New("MAR_HTTP_MAX_BODY_BYTES debe ser mayor que cero"))
+		errs = append(errs, errors.New("MAR_HTTP_MAX_BODY_BYTES must be greater than zero"))
 	}
 
 	// Log.
 	switch strings.ToLower(c.Log.Level) {
 	case "debug", "info", "warn", "error":
 	default:
-		errs = append(errs, fmt.Errorf("MAR_LOG_LEVEL no válido: %q", c.Log.Level))
+		errs = append(errs, fmt.Errorf("invalid MAR_LOG_LEVEL: %q", c.Log.Level))
 	}
 	switch strings.ToLower(c.Log.Format) {
 	case "json", "text":
 	default:
-		errs = append(errs, fmt.Errorf("MAR_LOG_FORMAT no válido: %q", c.Log.Format))
+		errs = append(errs, fmt.Errorf("invalid MAR_LOG_FORMAT: %q", c.Log.Format))
 	}
 
 	// Tenancy.
 	if strings.TrimSpace(c.Tenancy.Header) == "" {
-		errs = append(errs, errors.New("MAR_TENANT_HEADER no puede estar vacío"))
+		errs = append(errs, errors.New("MAR_TENANT_HEADER must not be empty"))
 	}
 	if c.Tenancy.DevTenant != "" && c.IsProduction() {
 		errs = append(errs, errors.New(
-			"MAR_TENANT_DEV_TENANT no está permitido en producción: sería un mecanismo de identidad no autenticado"))
+			"MAR_TENANT_DEV_TENANT is not allowed in production: it would be an unauthenticated identity mechanism"))
 	}
 
 	// Qdrant.
 	if strings.TrimSpace(c.Qdrant.URL) == "" {
-		errs = append(errs, errors.New("MAR_QDRANT_URL no puede estar vacío"))
+		errs = append(errs, errors.New("MAR_QDRANT_URL must not be empty"))
 	}
 	if strings.TrimSpace(c.Qdrant.TextCollection) == "" {
-		errs = append(errs, errors.New("MAR_QDRANT_TEXT_COLLECTION no puede estar vacío"))
+		errs = append(errs, errors.New("MAR_QDRANT_TEXT_COLLECTION must not be empty"))
 	}
 	if strings.TrimSpace(c.Qdrant.VisualCollection) == "" {
-		errs = append(errs, errors.New("MAR_QDRANT_VISUAL_COLLECTION no puede estar vacío"))
+		errs = append(errs, errors.New("MAR_QDRANT_VISUAL_COLLECTION must not be empty"))
 	}
 	if c.Qdrant.TextCollectionVectorSize <= 0 {
 		errs = append(errs, errors.New(
-			"MAR_QDRANT_TEXT_VECTOR_SIZE debe ser mayor que cero; se confirma al desplegar el motor de embeddings"))
+			"MAR_QDRANT_TEXT_VECTOR_SIZE must be greater than zero; it is confirmed when deploying the embeddings engine"))
 	}
 
 	// Blob.
 	if !c.Blob.HasCredentials() {
 		errs = append(errs, errors.New(
-			"Azure Blob requiere MAR_BLOB_CONNECTION_STRING o bien MAR_BLOB_ENDPOINT con MAR_BLOB_ACCOUNT_NAME y MAR_BLOB_ACCOUNT_KEY"))
+			"Azure Blob requires MAR_BLOB_CONNECTION_STRING or MAR_BLOB_ENDPOINT together with MAR_BLOB_ACCOUNT_NAME and MAR_BLOB_ACCOUNT_KEY"))
 	}
 	for name, value := range map[string]string{
 		"MAR_BLOB_CONTAINER_RAW":         c.Blob.ContainerRaw,
@@ -381,24 +381,24 @@ func (c Config) Validate() error {
 		"MAR_BLOB_CONTAINER_TRANSCRIPTS": c.Blob.ContainerTranscripts,
 	} {
 		if strings.TrimSpace(value) == "" {
-			errs = append(errs, fmt.Errorf("%s no puede estar vacío", name))
+			errs = append(errs, fmt.Errorf("%s must not be empty", name))
 		}
 	}
 
 	// Table.
 	if !c.Table.HasCredentials() {
 		errs = append(errs, errors.New(
-			"Azure Table requiere MAR_TABLE_CONNECTION_STRING o bien MAR_TABLE_ENDPOINT con MAR_TABLE_ACCOUNT_NAME y MAR_TABLE_ACCOUNT_KEY"))
+			"Azure Table requires MAR_TABLE_CONNECTION_STRING or MAR_TABLE_ENDPOINT together with MAR_TABLE_ACCOUNT_NAME and MAR_TABLE_ACCOUNT_KEY"))
 	}
 	if strings.TrimSpace(c.Table.TableResources) == "" {
-		errs = append(errs, errors.New("MAR_TABLE_RESOURCES no puede estar vacío"))
+		errs = append(errs, errors.New("MAR_TABLE_RESOURCES must not be empty"))
 	}
 	if strings.TrimSpace(c.Table.TableJobs) == "" {
-		errs = append(errs, errors.New("MAR_TABLE_JOBS no puede estar vacío"))
+		errs = append(errs, errors.New("MAR_TABLE_JOBS must not be empty"))
 	}
 
-	// En producción no se admiten destinos locales: indicarían que el servicio
-	// apunta a emuladores (Azurite) o a la propia máquina.
+	// Local destinations are not allowed in production: they would indicate that
+	// the service points to emulators (Azurite) or to the machine itself.
 	if c.IsProduction() {
 		for _, target := range []struct{ name, value string }{
 			{"MAR_QDRANT_URL", c.Qdrant.URL},
@@ -407,7 +407,7 @@ func (c Config) Validate() error {
 		} {
 			if looksLocalEndpoint(target.value) {
 				errs = append(errs, fmt.Errorf(
-					"%s apunta a un destino local (%q), no permitido en producción",
+					"%s points to a local destination (%q), not allowed in production",
 					target.name, target.value))
 			}
 		}
@@ -416,39 +416,39 @@ func (c Config) Validate() error {
 	// Service Bus.
 	if c.Bus.Enabled {
 		if strings.TrimSpace(c.Bus.ConnectionString) == "" {
-			errs = append(errs, errors.New("MAR_SERVICEBUS_CONNECTION_STRING es obligatorio si MAR_SERVICEBUS_ENABLED=true"))
+			errs = append(errs, errors.New("MAR_SERVICEBUS_CONNECTION_STRING is required if MAR_SERVICEBUS_ENABLED=true"))
 		}
 		if strings.TrimSpace(c.Bus.QueueIngestion) == "" {
-			errs = append(errs, errors.New("MAR_SERVICEBUS_QUEUE_INGESTION es obligatorio si MAR_SERVICEBUS_ENABLED=true"))
+			errs = append(errs, errors.New("MAR_SERVICEBUS_QUEUE_INGESTION is required if MAR_SERVICEBUS_ENABLED=true"))
 		}
 		if c.Bus.MaxConcurrent <= 0 {
-			errs = append(errs, errors.New("MAR_SERVICEBUS_MAX_CONCURRENT debe ser mayor que cero"))
+			errs = append(errs, errors.New("MAR_SERVICEBUS_MAX_CONCURRENT must be greater than zero"))
 		}
 	}
 
-	// Inferencia.
-	if c.Documents.Enabled {
+	// Inference.
+	if c.Processing.Enabled {
 		for name, value := range map[string]string{
-			"MAR_DOCUMENT_EXTRACTOR_URL": c.Documents.ExtractorURL,
-			"MAR_MODEL_BGE_M3_URL":       c.Inference.BGEM3URL,
+			"MAR_PROCESSING_EXTRACTOR_URL": c.Processing.ExtractorURL,
+			"MAR_MODEL_BGE_M3_URL":         c.Inference.BGEM3URL,
 		} {
 			u, err := url.Parse(value)
 			if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-				errs = append(errs, fmt.Errorf("%s debe ser una URL base HTTP o HTTPS", name))
+				errs = append(errs, fmt.Errorf("%s must be an HTTP or HTTPS base URL", name))
 			}
 		}
-		if len(c.Documents.ModelRevision) != 40 || strings.ContainsFunc(c.Documents.ModelRevision, func(r rune) bool {
+		if len(c.Processing.ModelRevision) != 40 || strings.ContainsFunc(c.Processing.ModelRevision, func(r rune) bool {
 			return !strings.ContainsRune("0123456789abcdef", r)
 		}) {
-			errs = append(errs, errors.New("MAR_MODEL_BGE_M3_REVISION debe ser el SHA de 40 caracteres de los pesos"))
+			errs = append(errs, errors.New("MAR_MODEL_BGE_M3_REVISION must be the 40-character SHA of the weights"))
 		}
 		if c.Qdrant.TextCollectionVectorSize != 1024 {
-			errs = append(errs, errors.New("BGE-M3 requiere MAR_QDRANT_TEXT_VECTOR_SIZE=1024"))
+			errs = append(errs, errors.New("BGE-M3 requires MAR_QDRANT_TEXT_VECTOR_SIZE=1024"))
 		}
 	}
 	if c.Inference.MockEnabled && c.IsProduction() {
 		errs = append(errs, errors.New(
-			"MAR_INFERENCE_MOCK_ENABLED no está permitido en producción: los resultados serían ficticios"))
+			"MAR_INFERENCE_MOCK_ENABLED is not allowed in production: the results would be fictitious"))
 	}
 	for name, value := range map[string]string{
 		"MAR_MODEL_QWEN3_VL_URL":      c.Inference.Qwen3VisionURL,
@@ -471,7 +471,7 @@ func (c Config) Validate() error {
 			errs = append(errs, err)
 		}
 		if model.name == "" {
-			errs = append(errs, fmt.Errorf("%s_NAME no puede estar vacío si se configura el servidor", model.env))
+			errs = append(errs, fmt.Errorf("%s_NAME must not be empty if the server is configured", model.env))
 		}
 	}
 	for _, alternate := range []struct{ env, endpoint, base string }{
@@ -486,12 +486,12 @@ func (c Config) Validate() error {
 			errs = append(errs, err)
 		}
 		if alternate.base == "" {
-			errs = append(errs, fmt.Errorf("%s requiere el endpoint principal del modelo", alternate.env))
+			errs = append(errs, fmt.Errorf("%s requires the main endpoint of the model", alternate.env))
 		}
 	}
 	errs = append(errs, requirePositiveDuration("MAR_MODEL_REQUEST_TIMEOUT", c.Inference.RequestTimeout))
 	if c.Inference.MaxResponseBytes <= 0 {
-		errs = append(errs, errors.New("MAR_MODEL_MAX_RESPONSE_BYTES debe ser mayor que cero"))
+		errs = append(errs, errors.New("MAR_MODEL_MAX_RESPONSE_BYTES must be greater than zero"))
 	}
 
 	if len(errs) == 0 {
@@ -500,13 +500,13 @@ func (c Config) Validate() error {
 	return errors.Join(errs...)
 }
 
-// IsProduction indica si el servicio se ejecuta en producción.
+// IsProduction reports whether the service runs in production.
 func (c Config) IsProduction() bool { return c.Env == EnvProduction }
 
-// UsesMockInference indica si se usan adaptadores de inferencia de desarrollo.
+// UsesMockInference reports whether development inference adapters are used.
 func (c Config) UsesMockInference() bool { return c.Inference.MockEnabled }
 
-// HasCredentials indica si hay datos suficientes para autenticarse en Blob.
+// HasCredentials reports whether there is enough data to authenticate to Blob.
 func (b BlobConfig) HasCredentials() bool {
 	if strings.TrimSpace(b.ConnectionString) != "" {
 		return true
@@ -516,7 +516,7 @@ func (b BlobConfig) HasCredentials() bool {
 		strings.TrimSpace(b.AccountKey) != ""
 }
 
-// HasCredentials indica si hay datos suficientes para autenticarse en Table.
+// HasCredentials reports whether there is enough data to authenticate to Table.
 func (t TableConfig) HasCredentials() bool {
 	if strings.TrimSpace(t.ConnectionString) != "" {
 		return true
@@ -526,8 +526,8 @@ func (t TableConfig) HasCredentials() bool {
 		strings.TrimSpace(t.AccountKey) != ""
 }
 
-// SafeSummary devuelve un resumen de la configuración apto para logs:
-// sin claves, secretos ni cadenas de conexión.
+// SafeSummary returns a summary of the configuration suitable for logs:
+// without keys, secrets or connection strings.
 func (c Config) SafeSummary() map[string]any {
 	configured := func(v string) bool { return strings.TrimSpace(v) != "" }
 	return map[string]any{
@@ -555,7 +555,7 @@ func (c Config) SafeSummary() map[string]any {
 	}
 }
 
-// --- utilidades de lectura del entorno ---
+// --- environment read utilities ---
 
 func getString(key, def string) string {
 	if v, ok := os.LookupEnv(key); ok {
@@ -614,7 +614,7 @@ func getDuration(key string, def time.Duration) time.Duration {
 
 func requirePositiveDuration(name string, value time.Duration) error {
 	if value <= 0 {
-		return fmt.Errorf("%s debe ser mayor que cero", name)
+		return fmt.Errorf("%s must be greater than zero", name)
 	}
 	return nil
 }
@@ -628,7 +628,7 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// looksLocalEndpoint detecta destinos locales o de emulador.
+// looksLocalEndpoint detects local or emulator destinations.
 func looksLocalEndpoint(value string) bool {
 	v := strings.ToLower(value)
 	for _, marker := range []string{"localhost", "127.0.0.1", "0.0.0.0", "::1"} {
@@ -643,7 +643,7 @@ func validateModelBaseURL(name, value string) error {
 	u, err := url.Parse(value)
 	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") ||
 		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return fmt.Errorf("%s debe ser una URL base HTTP o HTTPS", name)
+		return fmt.Errorf("%s must be an HTTP or HTTPS base URL", name)
 	}
 	return nil
 }
@@ -653,7 +653,7 @@ func validateOptionalURL(name, value string) error {
 		return nil
 	}
 	if _, err := url.ParseRequestURI(value); err != nil {
-		return fmt.Errorf("%s no es una URL válida: %w", name, err)
+		return fmt.Errorf("%s is not a valid URL: %w", name, err)
 	}
 	return nil
 }

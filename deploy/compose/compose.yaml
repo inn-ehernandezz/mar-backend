@@ -1,0 +1,166 @@
+name: mar-backend
+
+# MAR local development environment. It comprises the three persistence
+# dependencies of Phase 2 and, optionally, the Go backend itself.
+#
+# Two valid workflows:
+#
+#   1. `make up` + `make run`: containerized infrastructure (Qdrant and
+#      Azurite) and the Go binary on the host. It is the fast development loop.
+#   2. `docker compose --profile app up -d`: full stack, including the Go
+#      backend, communicating over the internal `mar` network (service names,
+#      not localhost).
+#
+# Qdrant 1.20.x is compatible with the Go client `qdrant/go-client v1.20.2`
+# (same minor version). Azurite emulates Blob, Queue and Table Storage.
+
+# Public credentials of the Azurite emulator. They are not secrets and must not
+# be used outside the local environment.
+x-azurite-account-name: &azurite-account-name devstoreaccount1
+x-azurite-account-key: &azurite-account-key Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==
+
+# Local messaging is optional and shares the persistence endpoints.
+x-local-storage: &local-storage
+  MAR_BLOB_ENDPOINT: http://azurite:10000/devstoreaccount1
+  MAR_BLOB_ACCOUNT_NAME: *azurite-account-name
+  MAR_BLOB_ACCOUNT_KEY: *azurite-account-key
+  MAR_TABLE_ENDPOINT: http://azurite:10002/devstoreaccount1
+  MAR_TABLE_ACCOUNT_NAME: *azurite-account-name
+  MAR_TABLE_ACCOUNT_KEY: *azurite-account-key
+  MAR_TABLE_RESOURCES: resources
+  MAR_TABLE_JOBS: jobs
+
+x-local-bus: &local-bus
+  MAR_SERVICEBUS_CONNECTION_STRING: "Endpoint=sb://servicebus;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
+
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.20.2
+    restart: unless-stopped
+    ports:
+      - "6333:6333" # REST / Dashboard
+      - "6334:6334" # gRPC (used by the Go client)
+    volumes:
+      - qdrant-data:/qdrant/storage
+    healthcheck:
+      # The image does not include curl; the REST port is checked with bash.
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/6333' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks: [mar]
+
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:3.37.0
+    restart: unless-stopped
+    # --skipApiVersionCheck is necessary because the Azure SDK for Go uses a
+    # newer API version (x-ms-version) than this Azurite recognizes. It only
+    # affects the local emulator.
+    command: azurite --skipApiVersionCheck --blobHost 0.0.0.0 --queueHost 0.0.0.0 --tableHost 0.0.0.0
+    ports:
+      - "10000:10000" # Blob
+      - "10001:10001" # Queue
+      - "10002:10002" # Table
+    # The emulator data is disposable: it is not persisted.
+    healthcheck:
+      # The image includes Node; the Blob port is checked without depending on
+      # external tools.
+      test:
+        - CMD
+        - node
+        - -e
+        - "require('net').connect(10000,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks: [mar]
+
+  # Go backend. It is started with `docker compose --profile app up -d`; it is
+  # not part of the default profile so as not to interfere with `make run`.
+  api:
+    profiles: [app]
+    build:
+      context: .
+      dockerfile: deploy/docker/api.Dockerfile
+    image: mar-backend/api:dev
+    restart: unless-stopped
+    depends_on:
+      qdrant:
+        condition: service_healthy
+      azurite:
+        condition: service_healthy
+    environment:
+      MAR_ENV: development
+      MAR_LOG_LEVEL: info
+      MAR_LOG_FORMAT: json
+      MAR_HTTP_ADDR: 0.0.0.0:8080
+      MAR_TENANT_REQUIRE_HEADER: "true"
+      # Within the Compose network, service names are used.
+      MAR_QDRANT_URL: http://qdrant:6334
+      MAR_QDRANT_TEXT_COLLECTION: text_embeddings
+      MAR_QDRANT_VISUAL_COLLECTION: visual_embeddings
+      MAR_QDRANT_TEXT_VECTOR_SIZE: "1024"
+      <<: [*local-storage, *local-bus]
+      MAR_SERVICEBUS_ENABLED: "${MAR_SERVICEBUS_ENABLED:-false}"
+    ports:
+      - "${MAR_DOCKER_HTTP_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:8080/health/live >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks: [mar]
+
+  servicebus-db:
+    profiles: [messaging]
+    restart: unless-stopped
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "${MAR_EMULATOR_ACCEPT_EULA:-N}"
+      MSSQL_SA_PASSWORD: "${MAR_EMULATOR_SQL_PASSWORD:-}"
+    volumes:
+      - servicebus-data:/var/opt/mssql
+    networks: [mar]
+
+  servicebus:
+    profiles: [messaging]
+    restart: unless-stopped
+    image: mcr.microsoft.com/azure-messaging/servicebus-emulator:latest
+    depends_on: [servicebus-db]
+    environment:
+      ACCEPT_EULA: "${MAR_EMULATOR_ACCEPT_EULA:-N}"
+      MSSQL_SA_PASSWORD: "${MAR_EMULATOR_SQL_PASSWORD:-}"
+      SQL_SERVER: servicebus-db
+      EMULATOR_HTTP_PORT: "5300"
+    volumes:
+      - ./deploy/servicebus/config.json:/ServiceBus_Emulator/ConfigFiles/Config.json:ro
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:5300:5300"
+    networks: [mar]
+
+  worker:
+    profiles: [messaging]
+    image: mar-backend/api:dev
+    entrypoint: ["/usr/local/bin/mar-worker"]
+    restart: unless-stopped
+    depends_on:
+      azurite:
+        condition: service_healthy
+      servicebus:
+        condition: service_started
+    environment:
+      <<: [*local-storage, *local-bus]
+      MAR_SERVICEBUS_ENABLED: "true"
+    networks: [mar]
+
+volumes:
+  qdrant-data:
+  servicebus-data:
+
+networks:
+  mar:
+    driver: bridge

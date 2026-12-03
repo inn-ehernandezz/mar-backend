@@ -1,6 +1,6 @@
 # MAR — Roadmap de implementación
 
-> Última actualización: 2026-11-25
+> Última actualización: 2026-12-02
 > Convención de estados: `[ ]` pendiente · `[~]` en curso · `[x]` completado · `[!]` bloqueado
 
 ## Estado global
@@ -11,8 +11,8 @@
 | 2 | Persistencia (Qdrant, Azure Blob Storage, Azure Table Storage) | `[x]` Completado |
 | 3 | Ingesta y procesamiento asíncrono (Service Bus, jobs, idempotencia) | `[x]` Completado |
 | 4 | Procesamiento documental e IA (worker Python, Docling, BGE-M3, indexado) | `[x]` Completado |
-| 5 | Agentic RAG (Qwen3, herramientas, reranker, referencias) | `[ ]` Pendiente |
-| 6 | Procesamiento multimodal (FFmpeg, OpenCV, faster-whisper, Qwen3-VL, Cosmos-Embed1) | `[ ]` Pendiente |
+| 5 | Agentic RAG (Qwen3, herramientas, reranker, referencias) | `[x]` Completado |
+| 6 | Procesamiento multimodal (FFmpeg, faster-whisper, Qwen3-VL, SigLIP) | `[x]` Completado |
 | 7 | Evolución hacia microservicios | `[ ]` Pendiente (no iniciar sin necesidad real) |
 
 ---
@@ -31,11 +31,11 @@ Estado: **completada**. Verificación local: `gofmt`, `go vet`, `go build` y
 - [x] Implementar middleware de correlación (`request_id`, `tenant_id`, `job_id`)
 - [x] Implementar taxonomía de errores y su mapeo HTTP (`internal/platform/apierr`)
 - [x] Generador de identificadores UUID v4 (`internal/platform/ids`)
-- [x] Implementar servidor HTTP con timeouts y cierre ordenado (`internal/platform/httpapi`)
+- [x] Implementar servidor HTTP con timeouts y cierre ordenado (`internal/api`)
 - [x] Implementar sondas `/health/live` y `/health/ready` con registro de checks
 - [x] Declarar las rutas de `/v1`; las no implementadas responden `501 Not Implemented`
 - [x] Exigir `X-Tenant-ID` en todo `/v1` (sin él, `401`): requisito transversal
-- [x] Crear `compose.yaml`, `Makefile`, `.env.example`, `.gitignore` y `README.md`
+- [x] Crear `deploy/compose/compose.yaml`, `Makefile`, `.env.example`, `.gitignore` y `README.md`
 - [x] Contrato OpenAPI inicial (`contracts/openapi/openapi.yaml`)
 - [x] Pruebas unitarias de configuración, errores, identificadores, salud y transporte HTTP
 
@@ -51,7 +51,7 @@ hasta que el código las importe: así se evitan dependencias sin uso (que
 | Gin | v1.12.0 | router HTTP |
 | `qdrant/go-client` | v1.20.2 | cliente gRPC; mismo `minor` que el servidor Qdrant |
 | `grpc` | v1.85.0 | dependencia directa del cliente Qdrant |
-| Qdrant (imagen) | `qdrant/qdrant:v1.20.2` | `compose.yaml` |
+| Qdrant (imagen) | `qdrant/qdrant:v1.20.2` | `deploy/compose/compose.yaml` |
 | Azurite (imagen) | `mcr.microsoft.com/azure-storage/azurite:3.37.0` | emulador Blob/Queue/Table |
 | `aztables` | v1.4.1 | importado en la Fase 2 |
 | `azservicebus` | v1.11.0 | Fase 3 |
@@ -88,7 +88,7 @@ devolviendo `200` con las tres dependencias y `503` al detener Azurite.
 - [x] Concurrencia optimista mediante ETag; conflicto ante ETag obsoleto
 - [x] Sondas de disponibilidad reales cableadas en `/health/ready` (Qdrant, Blob y Table)
 - [x] Pruebas de integración contra Azurite y Qdrant locales (se omiten si no están disponibles)
-- [x] `compose.yaml` con Qdrant, Azurite y el backend Go (perfil `app`), con health checks y red interna
+- [x] `deploy/compose/compose.yaml` con Qdrant, Azurite y el backend Go (perfil `app`), con health checks y red interna
 - [x] `deploy/docker/api.Dockerfile` (compilación estática) verificado con `docker compose build`
 
 La fase 3 añade Service Bus, su emulador, los consumidores Go, el outbox y
@@ -129,14 +129,33 @@ modelo en GPU. Los comandos están al final del [README](../README.md#phase-4-st
 
 ## Fase 5 — Agentic RAG
 
-- [ ] Adaptador de Qwen3
-- [ ] Orquestador del agente con límites (iteraciones, llamadas, tokens, tiempo)
-- [ ] Registro de herramientas autorizadas (8 herramientas iniciales)
-- [ ] Adaptador de BGE Reranker v2 M3
-- [ ] Respuestas con referencias a fuentes
-- [ ] `POST /v1/queries`
+Estado: **completada**. Validada en la pila local con Qwen3-1.7B y BGE
+Reranker v2 M3 servidos con vLLM sobre GPU NVIDIA o AMD, con alternativa de
+CPU. `POST /v1/queries` recupera los pasajes indexados en la fase 4, los
+reordena con el reranker y genera una respuesta con citas a las fuentes
+originales. El modelo puede solicitar una búsqueda adicional o el texto
+completo de una fuente dentro del mismo tenant y recurso (hasta dos llamadas
+por petición). MAR comprueba cada cita contra el texto indexado y responde
+`insufficient_evidence` cuando los pasajes no sostienen una respuesta.
+
+- [x] Adaptador de Qwen3
+- [x] Orquestador del agente con límites (iteraciones, llamadas, tokens, tiempo)
+- [x] Registro de herramientas autorizadas (8 herramientas iniciales)
+- [x] Adaptador de BGE Reranker v2 M3
+- [x] Respuestas con referencias a fuentes
+- [x] `POST /v1/queries`
 
 ## Fase 6 — Procesamiento multimodal
+
+Estado: **completada y cerrada**. Verificada en la pila AMD local. El worker
+decodifica la primera pista de audio con FFmpeg y transcribe con Whisper Small
+(faster-whisper con CUDA en NVIDIA, Transformers con PyTorch ROCm en AMD, con
+alternativa de CPU). Qwen3-VL describe fotos y fotogramas, y SigLIP genera
+embeddings visuales de 768 dimensiones en la colección
+`visual_embeddings_siglip`. La búsqueda fusiona los rankings textual y visual
+mediante RRF. La migración local reindexó 34 fotos y vídeos con sus
+`resource_id` originales; una comprobación en Qdrant confirmó 83 vectores
+visuales activos en las 36 fotos y vídeos locales.
 
 - [x] FFmpeg para audio y muestreo de fotogramas con marcas de tiempo
 - [x] Whisper Small con faster-whisper en CPU/CUDA y Transformers en ROCm

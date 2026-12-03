@@ -6,28 +6,28 @@ import (
 	"time"
 )
 
-// EntitySchemaVersion es la versión del esquema de las entidades persistidas en
-// Table Storage (recursos y trabajos).
+// EntitySchemaVersion is the schema version of the entities persisted in
+// Table Storage (resources and jobs).
 const EntitySchemaVersion = 1
 
-// ResourceStatus describe el estado del ciclo de vida de un recurso. El
-// conjunto inicial es deliberadamente mínimo; la ingesta (Fase 3) lo ampliará
-// según sus necesidades reales.
+// ResourceStatus describes the lifecycle state of a resource. The initial set
+// is deliberately minimal; ingestion (Phase 3) will extend it according to its
+// real needs.
 type ResourceStatus string
 
-// Estados iniciales de un recurso.
+// Initial states of a resource.
 const (
-	// ResourcePending: registrado, aún sin su contenido confirmado en Blob.
+	// ResourcePending: registered, its content not yet confirmed in Blob.
 	ResourcePending ResourceStatus = "PENDING"
-	// ResourceStored: original almacenado y verificado en Blob.
+	// ResourceStored: original stored and verified in Blob.
 	ResourceStored ResourceStatus = "STORED"
-	// ResourceProcessed: procesado (extracción, fragmentación e indexado).
+	// ResourceProcessed: processed (extraction, fragmentation and indexing).
 	ResourceProcessed ResourceStatus = "PROCESSED"
-	// ResourceFailed: el procesamiento del recurso terminó con error.
+	// ResourceFailed: the resource processing ended with an error.
 	ResourceFailed ResourceStatus = "FAILED"
 )
 
-// validResourceStatuses permite validar la escritura de estados conocidos.
+// validResourceStatuses allows validating the writing of known states.
 var validResourceStatuses = map[ResourceStatus]struct{}{
 	ResourcePending:   {},
 	ResourceStored:    {},
@@ -35,8 +35,8 @@ var validResourceStatuses = map[ResourceStatus]struct{}{
 	ResourceFailed:    {},
 }
 
-// Resource es un recurso (documento, imagen, audio o vídeo) registrado por
-// MAR. Es un tipo de dominio: no contiene ninguna dependencia de SDK.
+// Resource is a resource (document, image, audio or video) registered by
+// MAR. It is a domain type: it contains no SDK dependency.
 type Resource struct {
 	TenantID      string
 	ResourceID    string
@@ -50,61 +50,62 @@ type Resource struct {
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 	SchemaVersion int
-	// ETag es el token de concurrencia optimista. No forma parte de la lógica
-	// de negocio: lo asigna el almacenamiento y se exige en las actualizaciones
-	// condicionales.
+	// ETag is the optimistic concurrency token. It is not part of the business
+	// logic: it is assigned by the storage and required in conditional
+	// updates.
 	ETag string
 }
 
-// Validate comprueba los campos obligatorios de un recurso.
+// Validate checks the required fields of a resource.
 func (r Resource) Validate() error {
 	if r.TenantID == "" {
-		return fmt.Errorf("%w: tenant_id obligatorio en el recurso", ErrInvalidArgument)
+		return fmt.Errorf("%w: tenant_id required in the resource", ErrInvalidArgument)
 	}
 	if r.ResourceID == "" {
-		return fmt.Errorf("%w: resource_id obligatorio", ErrInvalidArgument)
+		return fmt.Errorf("%w: resource_id required", ErrInvalidArgument)
 	}
 	if r.FileName == "" {
-		return fmt.Errorf("%w: file_name obligatorio", ErrInvalidArgument)
+		return fmt.Errorf("%w: file_name required", ErrInvalidArgument)
 	}
 	if _, ok := validResourceStatuses[r.Status]; !ok {
-		return fmt.Errorf("%w: estado de recurso desconocido %q", ErrInvalidArgument, r.Status)
+		return fmt.Errorf("%w: unknown resource state %q", ErrInvalidArgument, r.Status)
 	}
 	return nil
 }
 
-// ResourceQuery describe un listado paginado de recursos de un tenant.
+// ResourceQuery describes a paginated listing of resources of a tenant.
 type ResourceQuery struct {
-	// TenantID es obligatorio: el listado siempre se aísla por tenant.
+	// TenantID is required: the listing is always isolated per tenant.
 	TenantID string
-	// Limit acota el número de recursos por página. Si es 0 se aplica un valor
-	// por defecto del adaptador.
+	// Limit bounds the number of resources per page. If 0, a default value
+	// from the adapter is applied.
 	Limit int32
-	// Continuation es el token devuelto por una llamada anterior; vacío para
-	// la primera página.
+	// Continuation is the token returned by a previous call; empty for
+	// the first page.
 	Continuation string
 }
 
-// ResourcePage es una página de recursos.
+// ResourcePage is a page of resources.
 type ResourcePage struct {
 	Items []Resource
-	// Continuation es el token para solicitar la siguiente página. Vacío si no
-	// hay más resultados.
+	// Continuation is the token to request the next page. Empty if there are no
+	// more results.
 	Continuation string
 }
 
-// ResourceRepository es el puerto de persistencia de recursos. Table Storage es
-// la fuente de verdad de sus metadatos operativos.
+// ResourceRepository is the resource persistence port. Table Storage is
+// the source of truth for its operational metadata.
 type ResourceRepository interface {
-	// Create persiste un recurso nuevo. Es idempotente: si ya existe un recurso
-	// con el mismo identificador, devuelve el existente sin modificarlo.
+	// Create persists a new resource. It is idempotent: if a resource
+	// with the same identifier already exists, it returns the existing one
+	// without modifying it.
 	Create(ctx context.Context, r Resource) (Resource, error)
-	// Get recupera un recurso por identificador. El tenant es obligatorio para
-	// garantizar el aislamiento incluso en accesos directos.
+	// Get retrieves a resource by identifier. The tenant is required to
+	// guarantee isolation even in direct accesses.
 	Get(ctx context.Context, tenantID, resourceID string) (Resource, error)
-	// Update actualiza un recurso aplicando concurrencia optimista mediante
-	// ETag. Un ETag vacío fuerza la escritura incondicional.
+	// Update updates a resource applying optimistic concurrency via
+	// ETag. An empty ETag forces an unconditional write.
 	Update(ctx context.Context, r Resource, ifMatch string) (Resource, error)
-	// List enumera los recursos de un tenant de forma paginada.
+	// List enumerates the resources of a tenant in a paginated way.
 	List(ctx context.Context, q ResourceQuery) (ResourcePage, error)
 }

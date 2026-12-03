@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode"
 
-	"mar-backend/internal/documents"
+	"mar-backend/internal/processing"
 	"mar-backend/internal/storage"
 )
 
@@ -20,7 +20,7 @@ func (s *Service) queryOriginalPhoto(ctx context.Context, tenant, resourceID, qu
 	if err != nil {
 		return Response{}, true, err
 	}
-	if !documents.SupportedImage(resource.ContentType) {
+	if !processing.SupportedImage(resource.ContentType) {
 		return Response{}, false, nil
 	}
 	words := strings.FieldsFunc(strings.ToLower(question), func(r rune) bool { return !unicode.IsLetter(r) })
@@ -66,7 +66,7 @@ func (s *Service) queryOriginalPhoto(ctx context.Context, tenant, resourceID, qu
 	}
 	observation, err := s.Photos.InspectPhoto(ctx, resource, question, region, contextText)
 	if err != nil {
-		return Response{}, true, fmt.Errorf("análisis de la foto original: %w", err)
+		return Response{}, true, fmt.Errorf("original photo analysis: %w", err)
 	}
 	if strings.TrimSpace(observation.Answer) == "" || strings.TrimSpace(observation.Observation) == "" {
 		return unknown, true, nil
@@ -78,7 +78,7 @@ func (s *Service) queryOriginalPhoto(ctx context.Context, tenant, resourceID, qu
 	const check = `Decide si la observación respalda la respuesta breve a la pregunta. La zona indicada es el recorte real de la foto. Acepta equivalencias y traducciones. Para preguntas de presencia basta con que la observación identifique el objeto. Rechaza datos ausentes o contradictorios. Devuelve reason y supported.`
 	supported, err := s.verify(ctx, check, question, observation.Answer, []string{section + "\n" + observation.Observation})
 	if err != nil {
-		return Response{}, true, fmt.Errorf("verificación de la observación visual: %w", err)
+		return Response{}, true, fmt.Errorf("visual observation verification: %w", err)
 	}
 	if !supported {
 		return unknown, true, nil

@@ -11,8 +11,8 @@ import (
 	"mar-backend/internal/storage"
 )
 
-// newTestStore construye el adaptador contra el Qdrant local y omite la prueba
-// si el servicio no está disponible.
+// newTestStore builds the adapter against the local Qdrant and skips the test
+// if the service is not available.
 func newTestStore(t *testing.T) *Store {
 	t.Helper()
 
@@ -21,14 +21,14 @@ func newTestStore(t *testing.T) *Store {
 		RequestTimeout: 10 * time.Second,
 	})
 	if err != nil {
-		t.Fatalf("crear adaptador de Qdrant: %v", err)
+		t.Fatalf("create Qdrant adapter: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := store.Ping(ctx); err != nil {
-		t.Skipf("Qdrant no disponible (%v); se omite la prueba de integración", err)
+		t.Skipf("Qdrant unavailable (%v); skipping integration test", err)
 	}
 	return store
 }
@@ -40,7 +40,8 @@ func env(key, def string) string {
 	return def
 }
 
-// testCollection crea una colección con nombre único y la elimina al terminar.
+// testCollection creates a collection with a unique name and deletes it at the
+// end.
 func testCollection(t *testing.T, store *Store, size uint64) string {
 	t.Helper()
 
@@ -60,7 +61,7 @@ func testCollection(t *testing.T, store *Store, size uint64) string {
 			{Field: storage.FieldContentType, Type: storage.IndexKeyword},
 		},
 	}); err != nil {
-		t.Fatalf("crear colección de prueba: %v", err)
+		t.Fatalf("create test collection: %v", err)
 	}
 	return name
 }
@@ -73,7 +74,7 @@ func TestQdrant_EnsureCollectionIsIdempotent(t *testing.T) {
 	store := newTestStore(t)
 	name := testCollection(t, store, 8)
 
-	// Volver a asegurar la misma colección no falla (idempotente).
+	// Ensuring the same collection again does not fail (idempotent).
 	info, err := store.EnsureCollection(context.Background(), storage.CollectionSpec{
 		Name: name,
 		Vectors: map[string]storage.VectorParams{
@@ -81,13 +82,13 @@ func TestQdrant_EnsureCollectionIsIdempotent(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("EnsureCollection idempotente: %v", err)
+		t.Fatalf("Idempotent EnsureCollection: %v", err)
 	}
 	if info.VectorSizes["dense"] != 8 {
-		t.Errorf("dimensión real = %d; se esperaba 8", info.VectorSizes["dense"])
+		t.Errorf("actual dimension = %d; expected 8", info.VectorSizes["dense"])
 	}
 	if info.VectorDistances["dense"] != storage.DistanceCosine {
-		t.Errorf("distancia real = %v; se esperaba coseno", info.VectorDistances["dense"])
+		t.Errorf("actual distance = %v; expected cosine", info.VectorDistances["dense"])
 	}
 }
 
@@ -103,7 +104,7 @@ func TestQdrant_IncompatibleCollectionIsReportedNotDeleted(t *testing.T) {
 		},
 	})
 	if !errors.Is(err, storage.ErrIncompatibleCollection) {
-		t.Fatalf("error = %v; se esperaba ErrIncompatibleCollection", err)
+		t.Fatalf("error = %v; expected ErrIncompatibleCollection", err)
 	}
 
 	exists, err := store.client.CollectionExists(ctx, name)
@@ -111,7 +112,7 @@ func TestQdrant_IncompatibleCollectionIsReportedNotDeleted(t *testing.T) {
 		t.Fatalf("CollectionExists: %v", err)
 	}
 	if !exists {
-		t.Error("la colección incompatible se eliminó; no debe modificarse ni eliminarse")
+		t.Error("the incompatible collection was deleted; it must not be modified or deleted")
 	}
 }
 
@@ -135,20 +136,20 @@ func TestQdrant_UpsertSearchFilterAndDelete(t *testing.T) {
 		t.Fatalf("Upsert: %v", err)
 	}
 
-	// Reinsertar los mismos puntos con identificadores deterministas no
-	// duplica el contenido.
+	// Reinserting the same points with deterministic identifiers does not
+	// duplicate the content.
 	if err := store.Upsert(ctx, name, points); err != nil {
-		t.Fatalf("Upsert idempotente: %v", err)
+		t.Fatalf("Idempotent Upsert: %v", err)
 	}
 	total, err := store.Count(ctx, name, nil)
 	if err != nil {
 		t.Fatalf("Count: %v", err)
 	}
 	if total != 3 {
-		t.Fatalf("total de puntos = %d; se esperaban 3 (upsert no idempotente)", total)
+		t.Fatalf("total points = %d; expected 3 (non-idempotent upsert)", total)
 	}
 
-	// Búsqueda aislada por tenant: solo devuelve puntos de tenant-a.
+	// Tenant-isolated search: it only returns points from tenant-a.
 	results, err := store.Search(ctx, name, storage.SearchQuery{
 		VectorName:  "dense",
 		Vector:      vec(1),
@@ -160,15 +161,15 @@ func TestQdrant_UpsertSearchFilterAndDelete(t *testing.T) {
 		t.Fatalf("Search: %v", err)
 	}
 	if len(results) != 2 {
-		t.Fatalf("Search devolvió %d resultados; se esperaban 2", len(results))
+		t.Fatalf("Search returned %d results; expected 2", len(results))
 	}
 	for _, r := range results {
 		if got := r.Payload[storage.FieldTenantID]; got != "tenant-a" {
-			t.Errorf("la búsqueda devolvió un punto de otro tenant: %v", got)
+			t.Errorf("the search returned a point from another tenant: %v", got)
 		}
 	}
 
-	// Scroll devuelve todos los puntos del tenant.
+	// Scroll returns all the points of the tenant.
 	scrolled, err := store.Scroll(ctx, name, storage.ScrollQuery{
 		Limit:       10,
 		Filter:      storage.TenantFilter("tenant-a"),
@@ -178,19 +179,19 @@ func TestQdrant_UpsertSearchFilterAndDelete(t *testing.T) {
 		t.Fatalf("Scroll: %v", err)
 	}
 	if len(scrolled.Points) != 2 {
-		t.Errorf("Scroll devolvió %d puntos; se esperaban 2", len(scrolled.Points))
+		t.Errorf("Scroll returned %d points; expected 2", len(scrolled.Points))
 	}
 
-	// Borrado por filtro: se elimina únicamente el tenant-a.
+	// Delete by filter: only tenant-a is deleted.
 	if _, err := store.DeleteByFilter(ctx, name, *storage.TenantFilter("tenant-a")); err != nil {
 		t.Fatalf("DeleteByFilter: %v", err)
 	}
 	remaining, err := store.Count(ctx, name, nil)
 	if err != nil {
-		t.Fatalf("Count tras borrado: %v", err)
+		t.Fatalf("Count after delete: %v", err)
 	}
 	if remaining != 1 {
-		t.Errorf("puntos restantes = %d; se esperaba 1", remaining)
+		t.Errorf("remaining points = %d; expected 1", remaining)
 	}
 }
 
@@ -202,13 +203,13 @@ func TestQdrant_RejectsInvalidPointID(t *testing.T) {
 		{ID: "no-es-un-uuid", Vectors: map[string][]float32{"dense": vec(1)}},
 	})
 	if !errors.Is(err, storage.ErrInvalidArgument) {
-		t.Fatalf("error = %v; se esperaba ErrInvalidArgument", err)
+		t.Fatalf("error = %v; expected ErrInvalidArgument", err)
 	}
 }
 
 func TestQdrant_RejectsEmptyCollectionName(t *testing.T) {
 	store := newTestStore(t)
 	if _, err := store.Count(context.Background(), "", nil); !errors.Is(err, storage.ErrInvalidArgument) {
-		t.Fatalf("error = %v; se esperaba ErrInvalidArgument", err)
+		t.Fatalf("error = %v; expected ErrInvalidArgument", err)
 	}
 }

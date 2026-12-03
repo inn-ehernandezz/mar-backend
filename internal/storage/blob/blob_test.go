@@ -16,8 +16,8 @@ import (
 	"mar-backend/internal/storage"
 )
 
-// azuriteKey es la clave pública del emulador Azurite documentada por
-// Microsoft. No es un secreto y solo se usa en las pruebas locales.
+// azuriteKey is the public key of the Azurite emulator documented by
+// Microsoft. It is not a secret and is only used in local tests.
 const azuriteKey = "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw=="
 
 const testContainer = "mar-it-blob"
@@ -29,8 +29,8 @@ func env(key, def string) string {
 	return def
 }
 
-// newTestStore construye el adaptador contra el Azurite local y omite la prueba
-// si el servicio no está disponible, para no fallar sin infraestructura.
+// newTestStore builds the adapter against the local Azurite and skips the test
+// if the service is not available, so as not to fail without infrastructure.
 func newTestStore(t *testing.T) *Store {
 	t.Helper()
 
@@ -43,22 +43,22 @@ func newTestStore(t *testing.T) *Store {
 	}
 	store, err := New(cfg)
 	if err != nil {
-		t.Fatalf("crear adaptador de Blob: %v", err)
+		t.Fatalf("create Blob adapter: %v", err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := store.Ping(ctx); err != nil {
-		t.Skipf("Blob Storage no disponible (%v); se omite la prueba de integración", err)
+		t.Skipf("Blob Storage unavailable (%v); skipping integration test", err)
 	}
 	if err := store.EnsureContainer(ctx, testContainer); err != nil {
-		t.Fatalf("crear contenedor de prueba: %v", err)
+		t.Fatalf("create test container: %v", err)
 	}
 	return store
 }
 
-// objectName genera un nombre único por ejecución para que la prueba sea
-// idempotente y no interfiera con objetos de ejecuciones anteriores.
+// objectName generates a unique name per run so that the test is
+// idempotent and does not interfere with objects from previous runs.
 func objectName(t *testing.T) string {
 	t.Helper()
 	return fmt.Sprintf("tenant-a/%s/%s", testContainer, t.Name())
@@ -77,7 +77,7 @@ func putContent(t *testing.T, store *Store, name, content, contentType string) s
 		Metadata:    map[string]string{"tenant_id": "tenant-a", "resource_id": "res-1"},
 	})
 	if err != nil {
-		t.Fatalf("subir objeto %q: %v", name, err)
+		t.Fatalf("upload object %q: %v", name, err)
 	}
 	return info
 }
@@ -91,13 +91,13 @@ func TestObjectStore_PutGetStatDelete(t *testing.T) {
 	info := putContent(t, store, name, content, "text/plain")
 
 	if info.Size != int64(len(content)) {
-		t.Errorf("tamaño devuelto = %d; se esperaba %d", info.Size, len(content))
+		t.Errorf("returned size = %d; expected %d", info.Size, len(content))
 	}
 	if info.ContentType != "text/plain" {
-		t.Errorf("content-type = %q; se esperaba text/plain", info.ContentType)
+		t.Errorf("content-type = %q; expected text/plain", info.ContentType)
 	}
 	if info.Metadata[MetadataContentHash] == "" {
-		t.Errorf("metadatos sin %s: %v", MetadataContentHash, info.Metadata)
+		t.Errorf("metadata missing %s: %v", MetadataContentHash, info.Metadata)
 	}
 
 	stat, err := store.Stat(context.Background(), testContainer, name)
@@ -105,7 +105,7 @@ func TestObjectStore_PutGetStatDelete(t *testing.T) {
 		t.Fatalf("Stat: %v", err)
 	}
 	if stat.Size != int64(len(content)) {
-		t.Errorf("Stat.Size = %d; se esperaba %d", stat.Size, len(content))
+		t.Errorf("Stat.Size = %d; expected %d", stat.Size, len(content))
 	}
 
 	exists, err := store.Exists(context.Background(), testContainer, name)
@@ -113,7 +113,7 @@ func TestObjectStore_PutGetStatDelete(t *testing.T) {
 		t.Fatalf("Exists: %v", err)
 	}
 	if !exists {
-		t.Fatal("Exists = false tras subir el objeto")
+		t.Fatal("Exists = false after uploading the object")
 	}
 
 	reader, err := store.Get(context.Background(), testContainer, name)
@@ -122,27 +122,27 @@ func TestObjectStore_PutGetStatDelete(t *testing.T) {
 	}
 	got, err := io.ReadAll(reader.Body)
 	if err != nil {
-		t.Fatalf("leer cuerpo: %v", err)
+		t.Fatalf("read body: %v", err)
 	}
 	_ = reader.Body.Close()
 	if string(got) != content {
-		t.Errorf("contenido leído = %q; se esperaba %q", got, content)
+		t.Errorf("content read = %q; expected %q", got, content)
 	}
 
 	if err := store.Delete(context.Background(), testContainer, name); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
-	// Borrar de nuevo debe ser idempotente (sin error).
+	// Deleting again must be idempotent (no error).
 	if err := store.Delete(context.Background(), testContainer, name); err != nil {
-		t.Errorf("Delete idempotente devolvió error: %v", err)
+		t.Errorf("Idempotent Delete returned an error: %v", err)
 	}
 
 	exists, err = store.Exists(context.Background(), testContainer, name)
 	if err != nil {
-		t.Fatalf("Exists tras borrar: %v", err)
+		t.Fatalf("Exists after delete: %v", err)
 	}
 	if exists {
-		t.Error("Exists = true tras borrar el objeto")
+		t.Error("Exists = true after deleting the object")
 	}
 }
 
@@ -150,7 +150,7 @@ func TestObjectStore_EnsureContainerIsIdempotent(t *testing.T) {
 	store := newTestStore(t)
 	for i := 0; i < 2; i++ {
 		if err := store.EnsureContainer(context.Background(), testContainer); err != nil {
-			t.Fatalf("EnsureContainer (intento %d): %v", i+1, err)
+			t.Fatalf("EnsureContainer (attempt %d): %v", i+1, err)
 		}
 	}
 }
@@ -168,7 +168,7 @@ func TestObjectStore_HashMismatchDiscardsObject(t *testing.T) {
 		ContentHash: strings.Repeat("0", 64),
 	})
 	if !errors.Is(err, storage.ErrInvalidArgument) {
-		t.Fatalf("error = %v; se esperaba ErrInvalidArgument", err)
+		t.Fatalf("error = %v; expected ErrInvalidArgument", err)
 	}
 
 	exists, err := store.Exists(context.Background(), testContainer, name)
@@ -176,7 +176,7 @@ func TestObjectStore_HashMismatchDiscardsObject(t *testing.T) {
 		t.Fatalf("Exists: %v", err)
 	}
 	if exists {
-		t.Error("el objeto con hash incorrecto no se descartó")
+		t.Error("the object with an incorrect hash was not discarded")
 	}
 }
 
@@ -195,7 +195,7 @@ func TestObjectStore_IfNoneMatchRejectsOverwrite(t *testing.T) {
 		IfNoneMatch: true,
 	})
 	if !errors.Is(err, storage.ErrPreconditionFailed) {
-		t.Fatalf("error = %v; se esperaba ErrPreconditionFailed", err)
+		t.Fatalf("error = %v; expected ErrPreconditionFailed", err)
 	}
 }
 
@@ -221,10 +221,10 @@ func TestObjectStore_ListPagination(t *testing.T) {
 		t.Fatalf("List: %v", err)
 	}
 	if len(page.Items) != 2 {
-		t.Fatalf("primera página con %d elementos; se esperaban 2", len(page.Items))
+		t.Fatalf("first page with %d items; expected 2", len(page.Items))
 	}
 	if page.Continuation == "" {
-		t.Fatal("se esperaba un token de continuación con más resultados pendientes")
+		t.Fatal("expected a continuation token with more pending results")
 	}
 
 	next, err := store.List(context.Background(), storage.ListOptions{
@@ -234,10 +234,10 @@ func TestObjectStore_ListPagination(t *testing.T) {
 		Continuation: page.Continuation,
 	})
 	if err != nil {
-		t.Fatalf("List (página 2): %v", err)
+		t.Fatalf("List (page 2): %v", err)
 	}
 	if len(next.Items) != 1 {
-		t.Errorf("segunda página con %d elementos; se esperaba 1", len(next.Items))
+		t.Errorf("second page with %d items; expected 1", len(next.Items))
 	}
 }
 
@@ -252,7 +252,7 @@ func TestObjectStore_RejectsInvalidPaths(t *testing.T) {
 	}
 	for _, in := range cases {
 		if _, err := store.Put(context.Background(), in); !errors.Is(err, storage.ErrInvalidArgument) {
-			t.Errorf("Put(%q/%q) error = %v; se esperaba ErrInvalidArgument", in.Container, in.Name, err)
+			t.Errorf("Put(%q/%q) error = %v; expected ErrInvalidArgument", in.Container, in.Name, err)
 		}
 	}
 }

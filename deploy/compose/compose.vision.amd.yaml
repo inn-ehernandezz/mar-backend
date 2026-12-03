@@ -1,0 +1,6 @@
+services:
+  vision:
+    devices:
+      - "${MAR_PROCESSING_AMD_RENDER:?No AMD render device selected}"
+    group_add:
+      - "${MAR_PROCESSING_AMD_RENDER_GROUP:?No AMD render group selected}"

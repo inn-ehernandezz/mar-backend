@@ -10,12 +10,12 @@ import (
 	"syscall"
 	"time"
 
-	"mar-backend/internal/documents"
 	"mar-backend/internal/ingestion"
 	"mar-backend/internal/platform/config"
 	"mar-backend/internal/platform/logging"
-	"mar-backend/internal/platform/persistence"
 	"mar-backend/internal/platform/servicebus"
+	"mar-backend/internal/platform/storefactory"
+	"mar-backend/internal/processing"
 	"mar-backend/internal/storage/qdrant"
 )
 
@@ -37,7 +37,7 @@ func run() error {
 	logger := logging.New(logging.Config{
 		Level: cfg.Log.Level, Format: cfg.Log.Format, ServiceName: cfg.ServiceName + "-worker", Env: cfg.Env,
 	}, os.Stdout)
-	objects, tables, err := persistence.New(cfg)
+	objects, tables, err := storefactory.New(cfg)
 	if err != nil {
 		return err
 	}
@@ -56,7 +56,7 @@ func run() error {
 	service := &ingestion.Service{
 		Objects: objects, Resources: tables.Resources(), Jobs: tables.Jobs(), RawContainer: cfg.Blob.ContainerRaw,
 	}
-	if cfg.Documents.Enabled {
+	if cfg.Processing.Enabled {
 		index, err := qdrant.New(qdrant.Config{
 			URL: cfg.Qdrant.URL, APIKey: cfg.Qdrant.APIKey, UseTLS: cfg.Qdrant.UseTLS,
 			RequestTimeout: cfg.Qdrant.RequestTimeout,
@@ -65,7 +65,7 @@ func run() error {
 			return err
 		}
 		defer index.Close()
-		service.Documents = documents.FromConfig(cfg, objects, service.Resources, index)
+		service.Processing = processing.FromConfig(cfg, objects, service.Resources, index)
 	}
 	relay := ingestion.Relay{Service: service, Publish: bus.Publish, Logger: logger}
 	var workers sync.WaitGroup

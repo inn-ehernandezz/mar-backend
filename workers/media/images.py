@@ -28,10 +28,10 @@ REGIONS = {
 
 def prepare_images():
     if not VISION_URL:
-        return "sin servicio visual"
+        return "no vision service"
     with urlopen(VISION_URL + "/health", timeout=8) as response:
         if response.status != 200:
-            raise RuntimeError("El servicio visual no está disponible")
+            raise RuntimeError("The vision service is not available")
     return VISION_MODEL
 
 

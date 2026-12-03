@@ -87,7 +87,7 @@ func (s *Service) Process(ctx context.Context, event Event) (reason string, err 
 				failure = "verification_attempts_exhausted"
 			}
 			finish(&job, storage.JobFailed, "failed")
-			job.ErrorCode, job.ErrorMessage = failure, "No se pudo verificar el original almacenado"
+			job.ErrorCode, job.ErrorMessage = failure, "The stored original could not be verified"
 		} else {
 			return "", s.retry(ctx, job, "storage_error")
 		}
@@ -139,7 +139,7 @@ func (s *Service) retry(ctx context.Context, job storage.Job, reason string) err
 	job.LeaseUntil = nil
 	job.ErrorStage = job.Stage
 	job.Stage = "retry_scheduled"
-	job.ErrorCode, job.ErrorMessage = reason, "Se reintentará la etapa del trabajo"
+	job.ErrorCode, job.ErrorMessage = reason, "The job stage will be retried"
 	delay := 5 * time.Second * (1 << (job.Attempts - 1))
 	_, err := s.enqueue(ctx, job, job.Attempts+1, time.Now().Add(delay), "")
 	return err
@@ -162,15 +162,15 @@ func (r Relay) Run(ctx context.Context) {
 		now := time.Now()
 		if now.After(nextRecovery) {
 			if err := r.recover(ctx, now); err != nil && ctx.Err() == nil {
-				r.Logger.Error("no se pudieron recuperar intentos de ingesta", "error", err)
+				r.Logger.Error("could not recover ingestion attempts", "error", err)
 			}
 			if err := r.republish(ctx, now); err != nil && ctx.Err() == nil {
-				r.Logger.Error("no se pudieron reconciliar mensajes sin consumir", "error", err)
+				r.Logger.Error("could not reconcile unconsumed messages", "error", err)
 			}
 			nextRecovery = now.Add(10 * time.Second)
 		}
 		if err := r.flush(ctx, now); err != nil && ctx.Err() == nil {
-			r.Logger.Error("no se pudo consultar el outbox", "error", err)
+			r.Logger.Error("could not query the outbox", "error", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -190,7 +190,7 @@ func (r Relay) flush(ctx context.Context, now time.Time) error {
 			return err
 		}
 		if err := r.Service.Jobs.MarkSent(ctx, event); err != nil && !errors.Is(err, storage.ErrConflict) {
-			r.Logger.Error("no se pudo confirmar la publicación", "event_id", event.ID, "error", err)
+			r.Logger.Error("could not confirm publication", "event_id", event.ID, "error", err)
 		}
 		return nil
 	})
@@ -207,7 +207,7 @@ func (r Relay) recover(ctx context.Context, now time.Time) error {
 		} else {
 			job.ErrorStage = job.Stage
 			finish(&job, storage.JobFailed, "failed")
-			job.ErrorCode, job.ErrorMessage = "worker_lease_expired", "Se agotaron los intentos de ingesta"
+			job.ErrorCode, job.ErrorMessage = "worker_lease_expired", "Ingestion attempts were exhausted"
 			// Publish a terminal delivery to retain the exhausted job in the DLQ.
 			_, err = r.Service.enqueue(ctx, job, job.Attempts, now, ":expired")
 		}

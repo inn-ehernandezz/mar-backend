@@ -11,7 +11,7 @@ import (
 	"sort"
 	"strings"
 
-	"mar-backend/internal/platform/inference"
+	"mar-backend/internal/platform/accelerator"
 )
 
 type Message struct {
@@ -48,7 +48,7 @@ type ModelEndpoint struct {
 	Model            string
 	APIKey           string
 	Client           *http.Client
-	GPU              *inference.GPU
+	GPU              *accelerator.GPU
 	MaxResponseBytes int64
 }
 
@@ -86,16 +86,16 @@ func (m HTTPChat) Complete(ctx context.Context, messages []Message, tools []Tool
 		return Message{}, err
 	}
 	if len(response.Choices) != 1 || response.Choices[0].Message.Role != "assistant" {
-		return Message{}, errors.New("el servidor devolvió un turno de asistente inválido")
+		return Message{}, errors.New("the server returned an invalid assistant turn")
 	}
 	choice := response.Choices[0]
 	if choice.FinishReason == "length" {
-		return Message{}, errors.New("el modelo agotó el límite de tokens")
+		return Message{}, errors.New("the model exhausted the token limit")
 	}
 	ids := make(map[string]bool)
 	for _, call := range choice.Message.ToolCalls {
 		if call.Type != "function" || call.ID == "" || ids[call.ID] {
-			return Message{}, errors.New("el modelo devolvió una llamada a herramienta inválida")
+			return Message{}, errors.New("the model returned an invalid tool call")
 		}
 		ids[call.ID] = true
 	}
@@ -104,8 +104,8 @@ func (m HTTPChat) Complete(ctx context.Context, messages []Message, tools []Tool
 
 type HTTPReranker struct{ ModelEndpoint }
 
-// BGE Reranker v2 M3, servido por vLLM, devuelve puntuaciones normalizadas.
-// Este suelo descarta coincidencias muy débiles antes de enviarlas al modelo.
+// BGE Reranker v2 M3, served by vLLM, returns normalized scores.
+// This floor discards very weak matches before sending them to the model.
 const minPassageRelevance = 0.05
 
 func (m HTTPReranker) Rank(ctx context.Context, question string, texts []string) ([]int, error) {
@@ -135,12 +135,12 @@ func (m HTTPReranker) rank(ctx context.Context, question string, texts []string,
 		return nil, err
 	}
 	if len(response.Results) != len(texts) {
-		return nil, errors.New("el reranker devolvió un número incorrecto de resultados")
+		return nil, errors.New("the reranker returned an incorrect number of results")
 	}
 	seen := make([]bool, len(texts))
 	for _, hit := range response.Results {
 		if hit.Index == nil || hit.Score == nil || *hit.Index < 0 || *hit.Index >= len(seen) || seen[*hit.Index] {
-			return nil, errors.New("el reranker devolvió un índice o una puntuación inválidos")
+			return nil, errors.New("the reranker returned an invalid index or score")
 		}
 		seen[*hit.Index] = true
 	}
@@ -180,17 +180,17 @@ func (m ModelEndpoint) post(ctx context.Context, path string, input, output any)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("servidor de inferencia: HTTP %d", res.StatusCode)
+		return fmt.Errorf("inference server: HTTP %d", res.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, m.MaxResponseBytes+1))
 	if err != nil {
 		return err
 	}
 	if int64(len(data)) > m.MaxResponseBytes {
-		return errors.New("la respuesta del servidor de inferencia supera el límite")
+		return errors.New("the inference server response exceeds the limit")
 	}
 	if err := json.Unmarshal(data, output); err != nil {
-		return errors.New("el servidor de inferencia devolvió un JSON inválido")
+		return errors.New("the inference server returned invalid JSON")
 	}
 	return nil
 }
