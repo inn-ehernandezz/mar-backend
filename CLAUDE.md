@@ -1,3 +1,9 @@
+# CLAUDE.md
+
+The canonical project instructions for this repository live in AGENTS.md, which
+is imported below. Do not duplicate them here: update AGENTS.md instead,
+including its "Task Management & TODO Guidelines" section.
+
 @AGENTS.md
 
 

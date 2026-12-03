@@ -59,7 +59,7 @@ Consulta ─▶ API Go ─▶ Agente RAG (Go) ─▶ Qdrant ─▶ RRF ─▶ Re
 
 ## 2. Tecnologías y responsabilidades
 
-Versiones verificadas en el momento de redactar este documento contra los repositorios públicos de cada dependencia (no se fijan versiones inventadas; las versiones concretas se confirman al instalar y quedan registradas en `go.mod` / `pyproject.toml`).
+Versiones verificadas en el momento de redactar este documento contra los repositorios públicos de cada dependencia (no se fijan versiones inventadas; las versiones concretas se confirman al instalar y quedan registradas en `go.mod` para Go y en `workers/media/requirements.txt` para el worker Python).
 
 | Tecnología | Componente / capa | Responsabilidad | Versión de referencia |
 |---|---|---|---|
@@ -350,6 +350,7 @@ mar-backend/                      # raíz del monorepo
 │   ├── processing/               # módulo: extracción, indexado y recuperación
 │   ├── rag/                      # módulo: agente, límites, herramientas autorizadas
 │   └── storage/                  # adaptadores de almacenamiento que implementan puertos
+│       ├── tenantstore.go        # envoltorio de aislamiento obligatorio por tenant sobre el puerto vectorial
 │       ├── blob/                 # Azure Blob Storage
 │       ├── table/                # Azure Table Storage
 │       └── qdrant/               # Qdrant (colecciones, upsert, búsqueda)
@@ -416,7 +417,7 @@ Reglas de dependencia:
 | Módulo `jobs` | Service Bus | Asíncrono (outbox + relay) | AMQP (`azservicebus`) | `IngestJobMessage` v1 |
 | Worker Go | Worker multimedia Python | Asíncrono o síncrono | Service Bus / HTTP interno | `ProcessRequest` / `ProcessResult` v1 |
 | Worker Go / Agente Go | Motores de inferencia (GPU) | Síncrono | HTTP REST | API compatible con OpenAI (chat, embeddings, score, transcripción) |
-| Módulo `indexing` / `search` | Qdrant | Síncrono | gRPC (`qdrant/go-client`) | Colecciones + payload versionado |
+| Módulo `indexing` / `search` | Qdrant | Síncrono | gRPC (`qdrant/go-client`) | Colecciones + payload versionado; acceso solo a través del puerto `TenantVectorStore` (§11.5) |
 | Todos | Azure Monitor | Asíncrono | logs estructurados + OTLP | JSON con `request_id`, `job_id`, `tenant_id` |
 
 ### 7.2 Criterio de síncrono frente a asíncrono
@@ -437,7 +438,7 @@ Reglas de dependencia:
 | Publicación fiable | Patrón **outbox** en Table Storage + relay de publicación (ver §12) |
 | Concurrencia | Actualizaciones condicionales por **ETag** |
 | Correlación | Propagación obligatoria de `request_id`, `job_id` y `tenant_id` |
-| Multi-tenant | `tenant_id` obligatorio en Blob, Table Storage, Qdrant y mensajes |
+| Multi-tenant | `tenant_id` obligatorio en Blob, Table Storage, Qdrant y mensajes; aislamiento de Qdrant impuesto por construcción (§11.5) |
 | Sustitución de modelos | Interfaces Go (`Embedder`, `Transcriber`, `VisionModel`, `ChatModel`, `Reranker`); el motor es un detalle del adaptador |
 | Fallo de inferencia | Timeouts, reintentos acotados, circuit breaker por modelo y degradación explícita (p. ej., respuesta sin rerank) |
 
@@ -645,6 +646,21 @@ Se crean **índices de payload** al menos sobre `tenant_id`, `resource_id` y `co
 - La combinación de resultados de espacios distintos se hace por **fusión de rankings (RRF)**, nunca comparando puntuaciones directas.
 - El **reranker textual** actúa solo sobre contenido textual.
 
+### 11.5 Aislamiento obligatorio por tenant
+
+El aislamiento multi-tenant en Qdrant **no puede depender del llamador**: es una propiedad del código, no una convención. Para hacerlo obligatorio *por construcción* se usa un envoltorio sobre el puerto vectorial.
+
+- **Puerto de negocio `TenantVectorStore`** (`internal/storage`): todas las operaciones de datos (`Upsert`, `Search`, `Get`, `DeleteByIDs`, `DeleteByFilter`, `Scroll`, `Count`) exigen el `tenantID` como **primer parámetro obligatorio** en su firma. No es posible invocarlas sin declarar el tenant.
+- **Adaptador crudo `VectorStore`**: la interfaz de bajo nivel que implementa `internal/storage/qdrant`. **No implementa** `TenantVectorStore`; aplica exactamente el filtro que recibe y no impone aislamiento. Por tanto no puede inyectarse donde el código de negocio espera el puerto seguro: el compilador lo impide.
+- **Envoltorio `TenantStore`** (`internal/storage/tenantstore.go`): implementa `TenantVectorStore` y delega en el adaptador crudo. Es el único punto por el que el negocio accede a Qdrant (`cmd/api` y `cmd/worker` lo construyen con `storage.NewTenantStore(...)`).
+- **Inyección del filtro**: `Search`, `Scroll`, `Count` y `DeleteByFilter` **añaden siempre** una condición `tenant_id == <autorizado>` en `Must` y **eliminan** cualquier condición sobre `tenant_id` que aporte el llamador (`Must`, `Should` o `MustNot`). Un filtro del llamador no puede sobrescribir ni eludir el filtro obligatorio.
+- **Validación de payload**: en `Upsert`, si un punto declara un `tenant_id` distinto del autorizado se rechaza (`ErrTenantMismatch`); si no lo declara, se rellena con el autorizado.
+- **Protección de identificadores**: antes de escribir, se comprueba que los `point_id` no pertenezcan ya a otro tenant; reutilizar un identificador ajeno se rechaza y no sobrescribe datos.
+- **Rechazo de tenant inválido**: cualquier operación con tenant vacío o malformado se rechaza (`ErrInvalidTenant`) antes de tocar Qdrant. La validación replica la del middleware HTTP, como defensa en profundidad.
+- **Compatibilidad**: no cambia el esquema del payload ni los nombres de campo; el campo `tenant_id` ya existía, así que los datos indexados siguen siendo válidos.
+
+El tenant es un **parámetro por operación**, no un campo del envoltorio: el `Pipeline` es un único componente que atiende a varios tenants, por lo que el ámbito no puede fijarse en la construcción.
+
 ---
 
 ## 12. Gestión de trabajos y procesamiento asíncrono
@@ -766,20 +782,20 @@ disponible.
 | `internal/processing/clients.go` | Clientes del extractor y de `/v1/embeddings`, con validación de forma y dimensión de vectores. |
 | `internal/processing/configuration.go` | Conecta los adaptadores de almacenamiento e inferencia a partir de la configuración Go. |
 | `internal/processing/pipeline.go` | Checkpoints, llamadas al modelo por lotes, upserts deterministas y publicación del recurso. |
-| `internal/processing/search.go` | Recuperación semántica con aislamiento por tenant, filtro de versión y referencias de origen. |
+| `internal/processing/search.go` | Recuperación semántica con filtro de versión y referencias de origen; el aislamiento por tenant lo aplica el envoltorio `TenantStore`. |
 | `internal/processing/pipeline_test.go` | Pruebas de recuperación ante caída del modelo y de Qdrant, visibilidad, cancelación y aislamiento. |
 | `internal/ingestion/ingestion.go` | Selecciona trabajos documentales al subir e incorpora el reindexado de originales existentes. |
 | `internal/ingestion/worker.go` | Enruta el trabajo al flujo correspondiente y recupera entregas e intentos interrumpidos. |
 | `internal/ingestion/index_worker.go` | Controla etapas, progreso, reserva, publicación, cancelación y reintentos documentales. |
 | `internal/platform/servicebus/servicebus.go` | Renueva el bloqueo del mensaje durante el trabajo y aplica su liquidación según el resultado. |
 | `internal/platform/config/config.go` | Valida la activación, URLs, revisión del modelo y dimensión esperada. |
-| `internal/api/documents.go` | Implementa búsqueda y reindexado con validación de peticiones. |
+| `internal/api/resources.go` | Implementa búsqueda y reindexado con validación de peticiones. |
 | `internal/api/router.go`, `router_test.go` | Registra los endpoints y conserva la prueba de ruta pendiente sobre `/v1/queries`. |
 | `internal/api/ingestion.go` | Expone tipo de trabajo, etapa de error y versión de índice. Comparte la validación de idempotencia. |
 | `cmd/api/main.go`, `cmd/api/deps.go` | Conectan la búsqueda con la API y preparan el índice de versión en Qdrant. |
 | `cmd/worker/main.go` | Conecta el flujo documental con el worker Go y su cliente de Qdrant. |
 | `internal/storage/job.go`, `resource.go`, `table/table.go` | Persisten la etapa de error, el inicio de publicación y la versión de índice. Admiten filas de fases anteriores. |
-| `internal/storage/payload.go`, `vectorstore.go`, `qdrant/qdrant.go` | Añaden versión al payload y paginación a la búsqueda para filtrar resultados parcialmente publicados. |
+| `internal/storage/payload.go`, `vectorstore.go`, `tenantstore.go`, `qdrant/qdrant.go` | Añaden versión al payload y paginación a la búsqueda, y definen el puerto vectorial y su envoltorio de aislamiento obligatorio por tenant. |
 | `contracts/openapi/openapi.yaml` | Contrato público de búsqueda, reindexado y campos adicionales. |
 | `README.md`, `docs/ROADMAP.md`, `docs/adr/0003-motores-de-inferencia.md` | Instrucciones de prueba, estado de fases y decisión del motor local de embeddings. |
 
@@ -849,7 +865,7 @@ El diseño se alinea con el catálogo de medidas del **Anexo II del ENS (RD 311/
 |---|---|
 | Validación de entradas | Validación de DTO, rutas y parámetros; tipos y tamaños acotados |
 | Gestión segura de configuración | Configuración tipada y validada al arranque; sin secretos en el repositorio; Key Vault en Azure |
-| Aislamiento por tenant | `tenant_id` obligatorio en Blob, Table Storage, Qdrant y mensajes |
+| Aislamiento por tenant | `tenant_id` obligatorio en Blob, Table Storage, Qdrant y mensajes; en Qdrant se impone **por construcción** mediante el puerto `TenantVectorStore` y el envoltorio `TenantStore` (§11.5) |
 | Trazabilidad | Trazabilidad archivo → fragmento → resultado |
 | Logs estructurados | `log/slog` en JSON |
 | Identificadores de correlación | `request_id`, `job_id`, `tenant_id` propagados por contexto |

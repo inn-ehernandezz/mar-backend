@@ -52,7 +52,7 @@ type Pipeline struct {
 	VisualCollection string
 	Objects          storage.ObjectStore
 	Resources        storage.ResourceRepository
-	Vectors          storage.VectorStore
+	Vectors          storage.TenantVectorStore
 	Extract          Extractor
 	Embed            Embedder
 	RawContainer     string
@@ -234,7 +234,7 @@ func (p *Pipeline) Run(ctx context.Context, resource storage.Resource, stage fun
 				points[i].Payload[storage.FieldTimestampEnd] = *fragment.EndMS
 			}
 		}
-		if err := p.Vectors.Upsert(ctx, p.Collection, points); err != nil {
+		if err := p.Vectors.Upsert(ctx, resource.TenantID, p.Collection, points); err != nil {
 			return failed("index_unavailable", err)
 		}
 		if p.VisualCollection != "" {
@@ -253,7 +253,7 @@ func (p *Pipeline) Run(ctx context.Context, resource storage.Resource, stage fun
 				visual = append(visual, point)
 			}
 			if len(visual) > 0 {
-				if err := p.Vectors.Upsert(ctx, p.VisualCollection, visual); err != nil {
+				if err := p.Vectors.Upsert(ctx, resource.TenantID, p.VisualCollection, visual); err != nil {
 					return failed("visual_index_unavailable", err)
 				}
 			}

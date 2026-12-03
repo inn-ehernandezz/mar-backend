@@ -36,4 +36,14 @@ var (
 
 	// ErrInvalidArgument indicates invalid input parameters.
 	ErrInvalidArgument = errors.New("invalid argument")
+
+	// ErrInvalidTenant indicates that an operation on the vector index was
+	// attempted with an empty or malformed tenant. Tenant isolation is
+	// mandatory, so these operations are rejected before touching Qdrant.
+	ErrInvalidTenant = errors.New("invalid tenant")
+
+	// ErrTenantMismatch indicates that a point declares (in its payload or in
+	// the existing index) a tenant different from the authorized one. It
+	// prevents a tenant from reading or overwriting another tenant's data.
+	ErrTenantMismatch = errors.New("tenant mismatch")
 )

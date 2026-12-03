@@ -62,17 +62,21 @@ func (p *Pipeline) search(ctx context.Context, tenant, query, resourceID string,
 
 func (p *Pipeline) searchCollection(ctx context.Context, tenant, resourceID string, limit int, withContext bool, collection string, vector []float32) ([]Result, error) {
 	transcripts := make(map[string]transcriptContext)
-	filter := storage.TenantFilter(tenant)
-	filter.Should = []storage.FieldMatch{
-		{Field: storage.FieldIndexVersion, Value: p.indexVersion(documentVersion)},
-		{Field: storage.FieldIndexVersion, Value: p.indexVersion(transcriptVersion)},
-		{Field: storage.FieldIndexVersion, Value: p.indexVersion(imageVersion)},
-		{Field: storage.FieldIndexVersion, Value: p.indexVersion("image-v1")},
-		{Field: storage.FieldIndexVersion, Value: p.indexVersion("image-v2")},
-		{Field: storage.FieldIndexVersion, Value: p.indexVersion(videoVersion)},
-		{Field: storage.FieldIndexVersion, Value: p.indexVersion(previousVideoVersion)},
-		{Field: storage.FieldIndexVersion, Value: p.indexVersion(visualImageVersion)},
-		{Field: storage.FieldIndexVersion, Value: p.indexVersion(visualVideoVersion)},
+	// The mandatory tenant isolation filter is injected by the vector store
+	// wrapper; this filter only narrows the search by index version and,
+	// optionally, by resource.
+	filter := &storage.Filter{
+		Should: []storage.FieldMatch{
+			{Field: storage.FieldIndexVersion, Value: p.indexVersion(documentVersion)},
+			{Field: storage.FieldIndexVersion, Value: p.indexVersion(transcriptVersion)},
+			{Field: storage.FieldIndexVersion, Value: p.indexVersion(imageVersion)},
+			{Field: storage.FieldIndexVersion, Value: p.indexVersion("image-v1")},
+			{Field: storage.FieldIndexVersion, Value: p.indexVersion("image-v2")},
+			{Field: storage.FieldIndexVersion, Value: p.indexVersion(videoVersion)},
+			{Field: storage.FieldIndexVersion, Value: p.indexVersion(previousVideoVersion)},
+			{Field: storage.FieldIndexVersion, Value: p.indexVersion(visualImageVersion)},
+			{Field: storage.FieldIndexVersion, Value: p.indexVersion(visualVideoVersion)},
+		},
 	}
 	if resourceID != "" {
 		filter.Must = append(filter.Must, storage.FieldMatch{Field: storage.FieldResourceID, Value: resourceID})
@@ -81,7 +85,7 @@ func (p *Pipeline) searchCollection(ctx context.Context, tenant, resourceID stri
 	resources := make(map[string]storage.Resource)
 	const batch = 64
 	for offset := uint64(0); ; offset += batch {
-		hits, err := p.Vectors.Search(ctx, collection, storage.SearchQuery{
+		hits, err := p.Vectors.Search(ctx, tenant, collection, storage.SearchQuery{
 			VectorName: "dense", Vector: vector, Filter: filter, Limit: batch, Offset: offset, WithPayload: true,
 		})
 		if err != nil {

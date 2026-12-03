@@ -22,6 +22,7 @@ import (
 	"mar-backend/internal/platform/servicebus"
 	"mar-backend/internal/processing"
 	"mar-backend/internal/rag"
+	"mar-backend/internal/storage"
 )
 
 func main() {
@@ -75,7 +76,10 @@ func run() error {
 	}
 	if cfg.Processing.Enabled {
 		service.ProcessingEnabled = true
-		service.Processing = processing.FromConfig(cfg, deps.Blob, service.Resources, deps.Qdrant)
+		// Business code only sees the tenant-isolated port: the mandatory
+		// tenant filter is injected by the wrapper, never by the caller.
+		vectors := storage.NewTenantStore(deps.Qdrant)
+		service.Processing = processing.FromConfig(cfg, deps.Blob, service.Resources, vectors)
 	}
 	var queries *rag.Service
 	if service.Processing != nil && cfg.Inference.Qwen3URL != "" && cfg.Inference.RerankerURL != "" {

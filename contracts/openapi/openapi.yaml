@@ -4,19 +4,19 @@ info:
   title: MAR API
   version: 0.1.0
   description: |
-    API del motor backend multimodal de MAR: ingesta de recursos, gestión de
-    trabajos asíncronos y consulta con Agentic RAG.
+    API of the MAR multimodal backend engine: resource ingestion, asynchronous
+    job management and Agentic RAG querying.
 
-    **Estado de implementación.** Las rutas marcadas con `501` están declaradas
-    pero su caso de uso aún no existe: responden `501 Not Implemented` con el
-    esquema de error común. Nunca se devuelven datos ficticios.
+    **Implementation status.** Routes marked with `501` are declared but their
+    use case does not exist yet: they respond `501 Not Implemented` using the
+    common error schema. Fabricated data is never returned.
 
-    **Convenciones transversales.** JSON; `X-Request-ID` opcional en la entrada
-    y siempre presente en la salida; `X-Tenant-ID` obligatorio en `/v1`.
+    **Cross-cutting conventions.** JSON; `X-Request-ID` optional on input and
+    always present on output; `X-Tenant-ID` required on `/v1`.
 
 servers:
   - url: http://localhost:8080
-    description: Entorno de desarrollo local
+    description: Local development environment
 
 tags:
   - name: health
@@ -29,11 +29,11 @@ paths:
   /health/live:
     get:
       tags: [health]
-      summary: Sonda de vida del proceso
+      summary: Process liveness probe
       operationId: getLiveness
       responses:
         "200":
-          description: El proceso está vivo
+          description: The process is alive
           content:
             application/json:
               schema:
@@ -47,17 +47,17 @@ paths:
   /health/ready:
     get:
       tags: [health]
-      summary: Sonda de disponibilidad con checks registrados
+      summary: Readiness probe with registered checks
       operationId: getReadiness
       responses:
         "200":
-          description: El servicio está listo para atender tráfico
+          description: The service is ready to serve traffic
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthReport"
         "503":
-          description: Alguna comprobación ha fallado
+          description: A check has failed
           content:
             application/json:
               schema:
@@ -66,14 +66,14 @@ paths:
   /v1/resources:
     post:
       tags: [resources]
-      summary: Subida de un recurso y creación del trabajo de ingesta
+      summary: Upload a resource and create the ingestion job
       operationId: createResource
-      description: Guarda el original y encola el trabajo. Con el procesamiento de texto habilitado, se indexan documentos, transcripciones de audio y vídeo, fotogramas de vídeo con visión habilitada, y texto visible y descripciones de imágenes JPEG y PNG.
+      description: Stores the original and enqueues the job. With text processing enabled, it indexes documents, audio and video transcripts, video frames when vision is enabled, and the visible text and descriptions of JPEG and PNG images.
       parameters:
         - $ref: "#/components/parameters/TenantID"
         - in: header
           name: Idempotency-Key
-          description: Reutilizar dentro del mismo tenant para reintentar la misma subida. Se genera si falta.
+          description: Reuse within the same tenant to retry the same upload. Generated when missing.
           schema:
             type: string
             maxLength: 128
@@ -91,11 +91,11 @@ paths:
                   format: binary
       responses:
         "202":
-          description: Original almacenado y trabajo aceptado
+          description: Original stored and job accepted
           headers:
             Location:
               schema: {type: string}
-              description: Ruta de consulta del trabajo
+              description: Job polling path
             Idempotency-Key:
               schema: {type: string}
           content:
@@ -117,14 +117,14 @@ paths:
   /v1/resources/{id}:
     get:
       tags: [resources]
-      summary: Consulta de metadatos de un recurso
+      summary: Get resource metadata
       operationId: getResource
       parameters:
         - $ref: "#/components/parameters/TenantID"
         - $ref: "#/components/parameters/PathID"
       responses:
         "200":
-          description: Metadatos del recurso
+          description: Resource metadata
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Resource"}
@@ -135,18 +135,18 @@ paths:
   /v1/resources/{id}/index:
     post:
       tags: [resources]
-      summary: Encola el indexado de un recurso ya almacenado
+      summary: Enqueue indexing of an already stored resource
       operationId: indexResource
       parameters:
         - $ref: "#/components/parameters/TenantID"
         - $ref: "#/components/parameters/PathID"
         - in: header
           name: Idempotency-Key
-          description: Reutilizar para repetir la petición. Usar una clave nueva para solicitar otro trabajo.
+          description: Reuse to repeat the request. Use a new key to request another job.
           schema: {type: string, maxLength: 128}
       responses:
         "202":
-          description: Trabajo de indexado aceptado
+          description: Indexing job accepted
           headers:
             Location:
               schema: {type: string}
@@ -171,7 +171,7 @@ paths:
   /v1/jobs/{id}:
     get:
       tags: [jobs]
-      summary: Estado, progreso y errores de un trabajo
+      summary: Job status, progress and errors
       operationId: getJob
       parameters:
         - $ref: "#/components/parameters/TenantID"
@@ -185,7 +185,7 @@ paths:
   /v1/jobs/{id}/cancel:
     post:
       tags: [jobs]
-      summary: Cancelación de un trabajo
+      summary: Cancel a job
       operationId: cancelJob
       parameters:
         - $ref: "#/components/parameters/TenantID"
@@ -200,9 +200,9 @@ paths:
   /v1/search:
     post:
       tags: [search]
-      summary: Búsqueda semántica directa, sin agente
+      summary: Direct semantic search, without an agent
       operationId: search
-      description: Busca en documentos, transcripciones y descripciones y texto visible de imágenes del tenant con BGE-M3.
+      description: Searches the tenant's documents, transcripts and image descriptions and visible text with BGE-M3.
       parameters:
         - $ref: "#/components/parameters/TenantID"
       requestBody:
@@ -219,7 +219,7 @@ paths:
                 resource_id: {type: string, format: uuid}
       responses:
         "200":
-          description: Fragmentos ordenados por similitud
+          description: Fragments ordered by similarity
           content:
             application/json:
               schema:
@@ -237,9 +237,9 @@ paths:
   /v1/queries:
     post:
       tags: [queries]
-      summary: Responde una pregunta con citas de documentos, transcripciones e imágenes
+      summary: Answer a question with citations from documents, transcripts and images
       operationId: query
-      description: Recupera y reordena fragmentos del tenant antes de generar una respuesta. Puede realizar búsquedas adicionales dentro del mismo ámbito.
+      description: Retrieves and reorders the tenant's fragments before generating an answer. It may run additional searches within the same scope.
       parameters:
         - $ref: "#/components/parameters/TenantID"
       requestBody:
@@ -255,27 +255,27 @@ paths:
                 resource_id:
                   type: string
                   format: uuid
-                  description: Limita toda la consulta a este recurso del tenant.
+                  description: Limits the whole query to this tenant resource.
       responses:
         "200":
-          description: Respuesta con referencias a las fuentes recuperadas, o indicación de evidencia insuficiente.
+          description: Answer with references to the retrieved sources, or an indication of insufficient evidence.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/QueryAnswer"}
         "400": {$ref: "#/components/responses/InvalidArgument"}
         "401": {$ref: "#/components/responses/TenantRequired"}
         "413":
-          description: El cuerpo de la consulta supera 16 KiB.
+          description: The query body exceeds 16 KiB.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
         "503":
-          description: Consultas deshabilitadas, o un servidor de inferencia o recuperación no está disponible.
+          description: Queries are disabled, or an inference or retrieval server is unavailable.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
         "504":
-          description: Se agotó el tiempo para responder.
+          description: Responding timed out.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -298,42 +298,42 @@ components:
 
   responses:
     Job:
-      description: Estado del trabajo
+      description: Job status
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Job"}
     InvalidArgument:
-      description: Parámetros o archivo no válidos
+      description: Invalid parameters or file
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     TenantRequired:
-      description: Falta la cabecera X-Tenant-ID
+      description: Missing X-Tenant-ID header
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     NotFound:
-      description: El identificador no existe en el tenant
+      description: The identifier does not exist in the tenant
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     Conflict:
-      description: Conflicto de idempotencia o de estado del recurso o trabajo
+      description: Idempotency or resource or job state conflict
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     TooLarge:
-      description: La petición supera el límite de subida
+      description: The request exceeds the upload limit
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     StorageUnavailable:
-      description: Servicio requerido no disponible o fase documental deshabilitada
+      description: Required service unavailable or document phase disabled
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     UnsupportedMediaType:
-      description: Tipo de archivo no admitido
+      description: Unsupported file type
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
@@ -390,8 +390,8 @@ components:
         section: {type: string}
         sheet: {type: string}
         cells: {type: string}
-        start_ms: {type: integer, format: int64, minimum: 0, description: Inicio del fragmento de transcripción en milisegundos desde el comienzo del original.}
-        end_ms: {type: integer, format: int64, minimum: 1, description: Fin del fragmento de transcripción en milisegundos desde el comienzo del original.}
+        start_ms: {type: integer, format: int64, minimum: 0, description: Start of the transcript fragment in milliseconds from the beginning of the original.}
+        end_ms: {type: integer, format: int64, minimum: 1, description: End of the transcript fragment in milliseconds from the beginning of the original.}
     QueryAnswer:
       type: object
       required: [status, answer, sources]
@@ -419,8 +419,8 @@ components:
         section: {type: string}
         sheet: {type: string}
         cells: {type: string}
-        start_ms: {type: integer, format: int64, minimum: 0, description: Inicio del fragmento citado en milisegundos desde el comienzo del original.}
-        end_ms: {type: integer, format: int64, minimum: 1, description: Fin del fragmento citado en milisegundos desde el comienzo del original.}
+        start_ms: {type: integer, format: int64, minimum: 0, description: Start of the cited fragment in milliseconds from the beginning of the original.}
+        end_ms: {type: integer, format: int64, minimum: 1, description: End of the cited fragment in milliseconds from the beginning of the original.}
     Error:
       type: object
       required: [code, message]

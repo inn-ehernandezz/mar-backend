@@ -17,7 +17,7 @@ func New(cfg config.Config) (*blob.Store, *table.Store, error) {
 		RequestTimeout:   cfg.Blob.RequestTimeout,
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("almacenamiento de objetos: %w", err)
+		return nil, nil, fmt.Errorf("object storage: %w", err)
 	}
 	tables, err := table.New(table.Config{
 		ConnectionString: cfg.Table.ConnectionString,
@@ -29,7 +29,7 @@ func New(cfg config.Config) (*blob.Store, *table.Store, error) {
 		RequestTimeout:   cfg.Table.RequestTimeout,
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("almacenamiento tabular: %w", err)
+		return nil, nil, fmt.Errorf("table storage: %w", err)
 	}
 	return objects, tables, nil
 }

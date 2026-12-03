@@ -52,11 +52,11 @@ Se conserva el nombre de módulo `mar-backend`. Se documenta aquí la desviació
 **Negativas / costes**
 
 - Si en el futuro el repositorio se separa por servicios, habrá que extraer directorios y ajustar el módulo. Es un cambio mecánico.
-- La raíz acumula archivos de configuración de varios lenguajes (`go.mod`, `deploy/compose/compose.yaml`, `workers/media/pyproject.toml`).
+- La raíz acumula archivos de configuración de varios lenguajes (`go.mod`, `deploy/compose/compose.yaml`, `workers/media/requirements.txt`).
 
 **Mitigación**
 
-- Las dependencias Python se declaran dentro de `workers/media/pyproject.toml`, no en la raíz.
+- Las dependencias Python se declaran dentro de `workers/media/requirements.txt`, no en la raíz.
 - Los Dockerfiles viven en `deploy/docker/` y cada worker Python incluye el suyo.
 
 ## Alternativas consideradas

@@ -237,12 +237,12 @@ func (e *testEmbedder) Embed(_ context.Context, texts []string) ([][]float32, er
 }
 
 type testIndex struct {
-	storage.VectorStore
+	storage.TenantVectorStore
 	points  map[string]storage.VectorPoint
 	failPut bool
 }
 
-func (q *testIndex) Upsert(_ context.Context, _ string, points []storage.VectorPoint) error {
+func (q *testIndex) Upsert(_ context.Context, _, _ string, points []storage.VectorPoint) error {
 	if q.failPut {
 		return errors.New("Qdrant unavailable")
 	}
@@ -252,9 +252,14 @@ func (q *testIndex) Upsert(_ context.Context, _ string, points []storage.VectorP
 	return nil
 }
 
-func (q *testIndex) Search(_ context.Context, _ string, query storage.SearchQuery) ([]storage.ScoredPoint, error) {
+func (q *testIndex) Search(_ context.Context, tenant, _ string, query storage.SearchQuery) ([]storage.ScoredPoint, error) {
 	var out []storage.ScoredPoint
 	for _, point := range q.points {
+		// The tenant-isolated port guarantees the tenant condition; the fake
+		// mirrors it so the cross-tenant assertions stay meaningful.
+		if point.Payload[storage.FieldTenantID] != tenant {
+			continue
+		}
 		matches := true
 		for _, match := range query.Filter.Must {
 			matches = matches && point.Payload[match.Field] == match.Value

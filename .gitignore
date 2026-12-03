@@ -29,6 +29,9 @@ coverage.*
 .idea/
 *.swp
 
+# --- Local Codex config (personal absolute paths; not portable) ---
+.codex/config.toml
+
 # --- Operating system ---
 .DS_Store
 Thumbs.db

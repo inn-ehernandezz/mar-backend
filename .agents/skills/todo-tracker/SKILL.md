@@ -1,107 +1,87 @@
 ---
 name: todo-tracker
-description: View, add, update, move, and delete tasks/todos in the active project using the TODO MCP server. Use whenever the user asks to manage, add, view, complete, block, or delete TODO tasks instead of editing the .todo file directly.
+description: Manage project tasks via MCP when asked to list, add, update, start, complete, block, move or delete todos. Do not use for general planning.
+metadata:
+  author: MAR Backend maintainers
+  tags: todo, task-management, mcp
 ---
 
-# TODO Tracker MCP Skill
+# TODO Tracker
 
-When the user asks to view, query, add, update, start, complete, block, or delete tasks:
-**MANDATORY: DO NOT edit the `.todo` file directly.** Direct file edits bypass extension state and break real-time VS Code UI synchronization.
+## Purpose
 
-Always invoke the `todo-mcp` (or `todo-extension`) MCP server using `call_mcp_tool`:
+Manage the active project's TODO tasks through the `todo-mcp` MCP server
+(alias `todo-extension`) so the editor extension state and UI stay in sync.
+Use it for any request to view, add, update, start, complete, block, move or
+delete tasks.
 
-## Available Tools & Exact Arguments
+**MANDATORY: never edit the `.todo` file directly.** Direct file edits bypass
+extension state and break real-time UI synchronization.
 
-### 1. `todo_get_tasks`
-Retrieves all tasks with IDs, categories (🔵 TODO, 🟠 Active, 🟣 Backlog, 🔴 Blocked, 🟢 Completed), and due dates. ALWAYS run this first when finding IDs to update or delete.
-- **ServerName**: `todo-mcp` *(or `todo-extension`)*
-- **ToolName**: `todo_get_tasks`
-- **Arguments**:
+**Do NOT use** for: editing `.todo` by hand, tracking non-task work, or
+answering code, architecture or security questions (use the repository rules and
+normal tools for those).
+
+## Prerequisites
+
+- The `todo-mcp` server configured for the workspace (see `.cursor/mcp.json`
+  and `.vscode/mcp.json`). It runs locally over stdio and needs no API key.
+- If `todo-mcp` is unavailable, use the `todo-extension` alias.
+
+## Tools
+
+Invoke these tools on `todo-mcp` (alias `todo-extension`) through the client's MCP dispatcher (`call_mcp_tool` where available). Never substitute a file edit.
+
+### `todo_get_tasks`
+List tasks with their IDs, categories and due dates. Run this first to resolve
+the exact IDs before updating or deleting.
+Categories: `ALL`, `TODO`, `Active`, `Backlog`, `Blocked`, `Completed`.
 ```json
-{
-  "category": "ALL"
-}
-```
-*(Optional category values: "ALL", "TODO", "Active", "Backlog", "Blocked", "Completed")*
-
----
-
-### 2. `todo_add_tasks`
-Creates one or more new tasks.
-- **ServerName**: `todo-mcp` *(or `todo-extension`)*
-- **ToolName**: `todo_add_tasks`
-- **Arguments**:
-```json
-{
-  "tasks": [
-    {
-      "title": "Task title here",
-      "category": "TODO",
-      "dueDate": "YYYY-MM-DD"
-    }
-  ]
-}
-```
-*(Category options: "TODO", "Active", "Backlog", "Blocked", "Completed". dueDate is optional.)*
-
----
-
-### 3. `todo_update_tasks`
-Bulk updates existing tasks (e.g. move to Active, mark as Completed, change title or due date).
-- **ServerName**: `todo-mcp` *(or `todo-extension`)*
-- **ToolName**: `todo_update_tasks`
-- **Arguments**:
-```json
-{
-  "updates": [
-    {
-      "id": "exact_task_id_from_todo_get_tasks",
-      "title": "New title (optional)",
-      "category": "Active",
-      "dueDate": "YYYY-MM-DD"
-    }
-  ]
-}
+{ "category": "ALL" }
 ```
 
----
-
-### 4. `todo_delete_tasks`
-Deletes specific tasks by ID list.
-- **ServerName**: `todo-mcp` *(or `todo-extension`)*
-- **ToolName**: `todo_delete_tasks`
-- **Arguments**:
+### `todo_add_tasks`
+Create one or more tasks. `dueDate` is optional (`YYYY-MM-DD`).
 ```json
-{
-  "ids": ["exact_task_id_1", "exact_task_id_2"]
-}
+{ "tasks": [ { "title": "Task title", "category": "TODO", "dueDate": "YYYY-MM-DD" } ] }
 ```
 
----
-
-### 5. `todo_clear_category`
-Deletes all tasks in a category in one call (e.g. "delete all blocked tasks", "clear completed").
-- **ServerName**: `todo-mcp` *(or `todo-extension`)*
-- **ToolName**: `todo_clear_category`
-- **Arguments**:
+### `todo_update_tasks`
+Bulk-update existing tasks (move category, rename, change due date).
 ```json
-{
-  "category": "Blocked",
-  "confirm": true
-}
+{ "updates": [ { "id": "<exact task ID>", "category": "Active", "title": "Revised title", "dueDate": "YYYY-MM-DD" } ] }
 ```
-*(Category options: "TODO", "Active", "Backlog", "Blocked", "Completed", "ALL". confirm must be true.)*
 
----
-
-### 6. `todo_move_category`
-Moves all tasks from one category to another (e.g. "move all backlog tasks to active").
-- **ServerName**: `todo-mcp` *(or `todo-extension`)*
-- **ToolName**: `todo_move_category`
-- **Arguments**:
+### `todo_delete_tasks`
+Delete tasks by ID.
 ```json
-{
-  "fromCategory": "Backlog",
-  "toCategory": "Active"
-}
+{ "ids": ["<id1>", "<id2>"] }
 ```
+
+### `todo_clear_category`
+Preview with `confirm: false`. Delete only with explicit user approval and `confirm: true`. `ALL` clears every category; it is not a category for adding or moving tasks.
+```json
+{ "category": "Blocked", "confirm": true }
+```
+
+### `todo_move_category`
+Move all tasks from one category to another.
+```json
+{ "fromCategory": "Backlog", "toCategory": "Active" }
+```
+
+## Error handling
+
+- Missing or wrong `id`: call `todo_get_tasks` first and use the exact IDs.
+- For bulk updates include only the fields the user asked to change.
+- Unknown category: use one of the documented category values.
+
+## Limitations
+
+- Operates only on the active workspace's task store.
+- Cannot create or delete categories; it only moves, updates or deletes tasks.
+
+## Troubleshooting
+
+- Changes not visible in the UI: confirm you used the MCP tools and not a file edit.
+- Server not found: verify `todo-mcp` is enabled, otherwise use `todo-extension`.

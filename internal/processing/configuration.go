@@ -8,7 +8,7 @@ import (
 	"mar-backend/internal/storage"
 )
 
-func FromConfig(cfg config.Config, objects storage.ObjectStore, resources storage.ResourceRepository, vectors storage.VectorStore) *Pipeline {
+func FromConfig(cfg config.Config, objects storage.ObjectStore, resources storage.ResourceRepository, vectors storage.TenantVectorStore) *Pipeline {
 	embeddingURL := cfg.Inference.BGEM3URL
 	var accel *accelerator.GPU
 	if cfg.Inference.BGEM3CPUURL != "" {

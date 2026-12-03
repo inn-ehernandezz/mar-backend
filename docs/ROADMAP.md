@@ -1,6 +1,6 @@
 # MAR — Roadmap de implementación
 
-> Última actualización: 2026-12-02
+> Última actualización: 2026-12-03
 > Convención de estados: `[ ]` pendiente · `[~]` en curso · `[x]` completado · `[!]` bloqueado
 
 ## Estado global
@@ -80,6 +80,7 @@ devolviendo `200` con las tres dependencias y `503` al detener Azurite.
 - [x] Colección `visual_embeddings` condicionada a dimensión válida (pendiente de confirmar)
 - [x] Índices de payload (`tenant_id`, `resource_id`, `content_type`)
 - [x] Qdrant: upsert, recuperación, búsqueda, filtrado, borrado y paginación (`Scroll`), aislados por tenant
+- [x] Aislamiento multi-tenant en Qdrant obligatorio por construcción (puerto `TenantVectorStore` + envoltorio `TenantStore`) y pruebas unitarias y de integración de seguridad
 - [x] Azure Blob Storage, contenedores `raw`, `derived`, `frames`, `transcripts` (`internal/storage/blob`)
 - [x] Blob: subida en streaming, integridad SHA-256, prevención de sobrescrituras e idempotencia
 - [x] Azure Table Storage (`internal/storage/table`): tablas `resources` y `jobs`, `PartitionKey = tenant_id`

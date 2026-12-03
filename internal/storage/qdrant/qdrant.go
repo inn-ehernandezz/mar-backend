@@ -204,8 +204,12 @@ func (s *Store) Get(ctx context.Context, collection string, ids []string) ([]sto
 	return points, nil
 }
 
-// Search returns the points most similar to the query vector. The tenant
-// isolation filter is the caller's responsibility.
+// Search returns the points most similar to the query vector.
+//
+// This is the raw adapter: it applies exactly the filter it receives and does
+// not enforce tenant isolation. Business modules must consume the
+// storage.TenantVectorStore port (storage.TenantStore), which injects the
+// mandatory tenant condition.
 func (s *Store) Search(ctx context.Context, collection string, query storage.SearchQuery) ([]storage.ScoredPoint, error) {
 	if err := requireCollection(collection); err != nil {
 		return nil, err

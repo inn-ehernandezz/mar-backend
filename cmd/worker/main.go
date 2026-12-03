@@ -16,6 +16,7 @@ import (
 	"mar-backend/internal/platform/servicebus"
 	"mar-backend/internal/platform/storefactory"
 	"mar-backend/internal/processing"
+	"mar-backend/internal/storage"
 	"mar-backend/internal/storage/qdrant"
 )
 
@@ -32,7 +33,7 @@ func run() error {
 		return err
 	}
 	if !cfg.Bus.Enabled {
-		return fmt.Errorf("se requiere MAR_SERVICEBUS_ENABLED=true")
+		return fmt.Errorf("MAR_SERVICEBUS_ENABLED=true is required")
 	}
 	logger := logging.New(logging.Config{
 		Level: cfg.Log.Level, Format: cfg.Log.Format, ServiceName: cfg.ServiceName + "-worker", Env: cfg.Env,
@@ -65,7 +66,8 @@ func run() error {
 			return err
 		}
 		defer index.Close()
-		service.Processing = processing.FromConfig(cfg, objects, service.Resources, index)
+		vectors := storage.NewTenantStore(index)
+		service.Processing = processing.FromConfig(cfg, objects, service.Resources, vectors)
 	}
 	relay := ingestion.Relay{Service: service, Publish: bus.Publish, Logger: logger}
 	var workers sync.WaitGroup
@@ -79,7 +81,7 @@ func run() error {
 			}
 		})
 	}
-	logger.Info("worker de ingesta iniciado", "queue", cfg.Bus.QueueIngestion, "concurrency", cfg.Bus.MaxConcurrent)
+	logger.Info("ingestion worker started", "queue", cfg.Bus.QueueIngestion, "concurrency", cfg.Bus.MaxConcurrent)
 	select {
 	case <-ctx.Done():
 	case err = <-consumerErrors:

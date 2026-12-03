@@ -57,7 +57,8 @@ emulators, so it needs no Azure account or subscription.
 
 ### Quick start for document queries
 
-Create or edit `.env` in the repository root. After reviewing the
+Create or edit `.env` in the repository root, starting from the committed
+[`.env.example`](.env.example) (copy it with `cp .env.example .env`). After reviewing the
 [Service Bus emulator and SQL Server license terms](https://learn.microsoft.com/en-us/azure/service-bus-messaging/test-locally-with-service-bus-emulator),
 set `MAR_EMULATOR_ACCEPT_EULA=Y` and replace the password placeholder with a
 local password. SQL Server requires at least eight characters and characters
