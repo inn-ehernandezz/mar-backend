@@ -68,6 +68,7 @@ func (p *Pipeline) searchCollection(ctx context.Context, tenant, resourceID stri
 	filter := &storage.Filter{
 		Should: []storage.FieldMatch{
 			{Field: storage.FieldIndexVersion, Value: p.indexVersion(documentVersion)},
+			{Field: storage.FieldIndexVersion, Value: p.indexVersion(csvDocumentVersion)},
 			{Field: storage.FieldIndexVersion, Value: p.indexVersion(transcriptVersion)},
 			{Field: storage.FieldIndexVersion, Value: p.indexVersion(imageVersion)},
 			{Field: storage.FieldIndexVersion, Value: p.indexVersion("image-v1")},

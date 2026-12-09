@@ -16,6 +16,7 @@ import (
 )
 
 const documentVersion = "document-v1"
+const csvDocumentVersion = "document-csv-v2"
 const transcriptVersion = "transcript-v1"
 const imageVersion = "image-v3"
 const videoVersion = "video-v2"
@@ -98,7 +99,9 @@ func (p *Pipeline) Run(ctx context.Context, resource storage.Resource, stage fun
 	media := MediaPipeline(resource.ContentType) != ""
 	image := SupportedImage(resource.ContentType)
 	extractionVersion, extractionStage := documentVersion, "extracting"
-	if media {
+	if TextContentType(resource.FileName, resource.ContentType) == "text/csv" {
+		extractionVersion = csvDocumentVersion
+	} else if media {
 		extractionVersion, extractionStage = transcriptVersion, "transcribing"
 		if p.VideoVision && MediaPipeline(resource.ContentType) == "video" {
 			extractionVersion = videoVersion

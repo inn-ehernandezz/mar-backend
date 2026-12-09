@@ -492,6 +492,15 @@ func (s *querySession) retrieve(ctx context.Context, question string) ([]evidenc
 	if err != nil {
 		return nil, fmt.Errorf("source reranking: %w", err)
 	}
+	// An explicit row ID is stronger evidence than a semantic reranker score.
+	// Keep its row in the context even when the reranker drops it.
+	for i, hit := range hits {
+		if !strings.HasSuffix(strings.ToLower(hit.FileName), ".csv") || !csvRowIDInQuestion(question, hit.Text) {
+			continue
+		}
+		order = append([]int{i}, slices.DeleteFunc(order, func(index int) bool { return index == i })...)
+		break
+	}
 	if s.resourceID != "" && slices.ContainsFunc(hits, visualFrame) {
 		order = videoEvidenceOrder(hits, order)
 	}
@@ -522,6 +531,24 @@ func (s *querySession) retrieve(ctx context.Context, question string) ([]evidenc
 		found = append(found, evidence{ID: id + 1, Source: source})
 	}
 	return found, nil
+}
+
+func csvRowIDInQuestion(question, row string) bool {
+	first, _, _ := strings.Cut(row, " | ")
+	if _, value, labeled := strings.Cut(first, ": "); labeled {
+		first = value
+	}
+	if len(first) < 4 || !strings.ContainsFunc(first, unicode.IsDigit) {
+		return false
+	}
+	for token := range strings.FieldsFuncSeq(question, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_'
+	}) {
+		if strings.EqualFold(token, first) {
+			return true
+		}
+	}
+	return false
 }
 
 // imageRegion recognizes an explicit quadrant while leaving relative directions alone.

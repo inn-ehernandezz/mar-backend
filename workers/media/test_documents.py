@@ -18,7 +18,7 @@ class FragmentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             source = Path(temp) / "data.csv"
             source.write_text('Concepto,Coste\n"Dieta, viaje",55\n', encoding="utf-8")
-            self.assertEqual(extract(source)[1], {"text": "Dieta, viaje | 55", "cells": "row 2"})
+            self.assertEqual(extract(source)[0], {"text": "Concepto: Dieta, viaje | Coste: 55", "cells": "row 2"})
 
     def test_long_text_is_split_without_losing_words(self):
         text = "  " + "versión " * 800

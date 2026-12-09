@@ -187,3 +187,21 @@ func TestScopedPhotoRequiresEvidenceForTheRequestedCorner(t *testing.T) {
 		t.Fatalf("accepted unlocated observations: %+v, %v", found, err)
 	}
 }
+
+func TestCSVRowIDSurvivesRerankerFiltering(t *testing.T) {
+	const question = "¿Qué descuento se aplicó en la venta V0004?"
+	session := querySession{service: &Service{
+		Search: testSearcher{
+			{FileName: "ventas.csv", FragmentID: "other", Text: "id_venta: V0002 | descuento_pct: 0"},
+			{FileName: "ventas.csv", FragmentID: "target", Text: "id_venta: V0004 | descuento_pct: 20", Cells: "row 5"},
+		},
+		Ranker: testRanker(func(string, []string) ([]int, error) { return []int{0}, nil }),
+	}}
+	got, err := session.retrieve(t.Context(), question)
+	if err != nil || len(got) == 0 || got[0].FragmentID != "target" || got[0].Cells != "row 5" {
+		t.Fatalf("exact CSV row was lost: %+v, %v", got, err)
+	}
+	if csvRowIDInQuestion("¿Qué descuento tiene V00040?", "id_venta: V0004 | descuento_pct: 20") {
+		t.Fatal("accepted a partial row ID")
+	}
+}

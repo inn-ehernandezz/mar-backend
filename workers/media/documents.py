@@ -66,8 +66,14 @@ def plain_blocks(path):
 def tabular_blocks(path):
     if path.suffix == ".csv":
         with path.open(encoding="utf-8-sig", newline="") as stream:
+            headers = None
             for row, record in enumerate(csv.reader(stream, strict=True), 1):
-                text = " | ".join(record)
+                if headers is None:
+                    headers = record
+                    continue
+                if len(record) != len(headers):
+                    raise Rejected("invalid_csv_row")
+                text = " | ".join(f"{header}: {value}" for header, value in zip(headers, record))
                 if text.strip(" |"):
                     yield text, {"cells": f"row {row}"}
         return
