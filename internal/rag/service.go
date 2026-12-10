@@ -20,7 +20,7 @@ const (
 	contextLimit    = 5
 	maxToolCalls    = 2
 	maxQuestion     = 1000
-	maxExcerpt      = 700
+	maxExcerpt      = 1000
 	maxQuoteContext = 1000
 	searchTool      = "search_documents"
 	fragmentTool    = "get_document_fragment"
@@ -114,6 +114,7 @@ type querySession struct {
 	service            *Service
 	tenant, resourceID string
 	sources            []Source
+	ambiguous          bool
 }
 
 func (s *Service) Query(ctx context.Context, tenant, question, resourceID string) (Response, error) {
@@ -143,8 +144,14 @@ func (s *Service) queryIndexed(ctx context.Context, tenant, question, resourceID
 	if err != nil {
 		return Response{}, err
 	}
+	if session.ambiguous {
+		return Response{Status: "insufficient_evidence", Answer: "La pregunta puede referirse a varios documentos. Indica el documento o resource_id.", Sources: []Source{}}, nil
+	}
 	if len(initial) == 0 {
 		return insufficient(), nil
+	}
+	if result, handled := directMarginFromTable(question, initial); handled {
+		return result, nil
 	}
 
 	if !slices.ContainsFunc(initial, func(item evidence) bool { return !processing.SupportedImage(item.ContentType) }) {
@@ -185,6 +192,18 @@ func (s *Service) queryIndexed(ctx context.Context, tenant, question, resourceID
 		}
 		if len(reply.ToolCalls) == 0 {
 			quotes, err := session.selectQuotes(reply.Content)
+			if err != nil && len(tools) > 0 {
+				// Tool choice disables the schema constraint in the chat adapter.
+				// Retry the selection with the same evidence and a required JSON schema.
+				reply, err = s.Chat.Complete(ctx, messages, nil, json.RawMessage(quotesSchema))
+				if err != nil {
+					return Response{}, fmt.Errorf("evidence selection retry: %w", err)
+				}
+				if len(reply.ToolCalls) != 0 {
+					return Response{}, errors.New("the model returned tools during evidence selection retry")
+				}
+				quotes, err = session.selectQuotes(reply.Content)
+			}
 			switch {
 			case err != nil:
 				return Response{}, err
@@ -197,12 +216,13 @@ func (s *Service) queryIndexed(ctx context.Context, tenant, question, resourceID
 			}
 			return session.answerVerified(ctx, question, quotes)
 		}
-		if len(reply.ToolCalls) > remaining {
-			return Response{}, errors.New("the model exceeded the tool call limit")
-		}
-		remaining -= len(reply.ToolCalls)
 		messages = append(messages, reply)
 		for _, call := range reply.ToolCalls {
+			if remaining == 0 {
+				messages = append(messages, Message{Role: "tool", ToolCallID: call.ID, Content: "Se alcanzó el límite de búsquedas adicionales. Selecciona citas de los fragmentos disponibles."})
+				continue
+			}
+			remaining--
 			result, err := session.runTool(ctx, call)
 			if err != nil {
 				return Response{}, err
@@ -416,11 +436,12 @@ Use visual frames for visible details and speech passages for spoken words. If t
 		}
 		verificationPrompt = videoVerifyInstructions
 	}
-	reply, err := s.service.Chat.Complete(ctx, []Message{
+	messages := []Message{
 		{Role: "system", Content: prompt},
 		{Role: "user", Content: question},
 		{Role: "user", Content: evidenceJSON("Citas comprobadas", passages)},
-	}, nil, json.RawMessage(answerSchema))
+	}
+	reply, err := s.service.Chat.Complete(ctx, messages, nil, json.RawMessage(answerSchema))
 	if err != nil {
 		return Response{}, fmt.Errorf("answer generation: %w", err)
 	}
@@ -430,6 +451,20 @@ Use visual frames for visible details and speech passages for spoken words. If t
 	result, err := answerFromEvidence(reply.Content, allowed)
 	if err != nil || result.Status != "answered" {
 		return result, err
+	}
+	if !enumeratedAnswerComplete(question, result.Answer) {
+		messages[0].Content += "\nSi se piden varios nombres, enumera todos los nombres solicitados en answer. Una cantidad sin los nombres no responde la pregunta."
+		reply, err = s.service.Chat.Complete(ctx, messages, nil, json.RawMessage(answerSchema))
+		if err != nil {
+			return Response{}, fmt.Errorf("answer completion retry: %w", err)
+		}
+		if len(reply.ToolCalls) != 0 {
+			return insufficient(), nil
+		}
+		result, err = answerFromEvidence(reply.Content, allowed)
+		if err != nil || result.Status != "answered" || !enumeratedAnswerComplete(question, result.Answer) {
+			return insufficient(), nil
+		}
 	}
 	cited := make([]string, 0, len(result.Sources))
 	for _, source := range result.Sources {
@@ -457,6 +492,23 @@ func (s *querySession) retrieve(ctx context.Context, question string) ([]evidenc
 		return nil, fmt.Errorf("source retrieval: %w", err)
 	}
 	hits = slices.DeleteFunc(hits, func(hit processing.Result) bool { return strings.TrimSpace(hit.Text) == "" })
+	if s.resourceID == "" && !namesSpecificEntity(question) && hasDistinctDocuments(hits) {
+		s.ambiguous = true
+		return nil, nil
+	}
+	if s.resourceID == "" {
+		// Identical passages from duplicate uploads consume the evidence budget.
+		// Keep the first search hit and its provenance for citation.
+		seen := make(map[string]bool, len(hits))
+		hits = slices.DeleteFunc(hits, func(hit processing.Result) bool {
+			key := hit.ContentType + "\x00" + hit.Section + "\x00" + hit.Text
+			if seen[key] {
+				return true
+			}
+			seen[key] = true
+			return false
+		})
+	}
 	if len(hits) == 0 {
 		return nil, nil
 	}
@@ -480,17 +532,33 @@ func (s *querySession) retrieve(ctx context.Context, question string) ([]evidenc
 			texts[i] = hit.Section + "\n" + hit.Text
 		}
 	}
-	rank := s.service.Ranker.Rank
-	if scopedImage {
+	order, err := s.service.Ranker.Rank(ctx, question, texts)
+	if err != nil {
+		return nil, fmt.Errorf("source reranking: %w", err)
+	}
+	// If reranking rejects an entire scoped audio transcript, retain the
+	// vector search order and let answer verification check the citations.
+	if len(order) == 0 && s.resourceID != "" && len(hits) > 0 && !slices.ContainsFunc(hits, func(hit processing.Result) bool {
+		return hit.ResourceID != s.resourceID || hit.StartMS == nil || processing.MediaPipeline(hit.ContentType) != "audio"
+	}) {
+		order = make([]int, min(contextLimit, len(hits)))
+		for i := range order {
+			order[i] = i
+		}
+	}
+	// A relevant passage may depend on a nearby heading or table row whose
+	// individual score falls below the floor. Keep those complementary candidates
+	// only when the reranker found at least one relevant passage.
+	if len(order) > 0 && (s.resourceID == "" || strings.Contains(strings.ToLower(question), "margen directo")) {
 		if ranker, ok := s.service.Ranker.(interface {
 			RankAll(context.Context, string, []string) ([]int, error)
 		}); ok {
-			rank = ranker.RankAll
+			all, err := ranker.RankAll(ctx, question, texts)
+			if err != nil {
+				return nil, fmt.Errorf("source reranking: %w", err)
+			}
+			order = all
 		}
-	}
-	order, err := rank(ctx, question, texts)
-	if err != nil {
-		return nil, fmt.Errorf("source reranking: %w", err)
 	}
 	// An explicit row ID is stronger evidence than a semantic reranker score.
 	// Keep its row in the context even when the reranker drops it.

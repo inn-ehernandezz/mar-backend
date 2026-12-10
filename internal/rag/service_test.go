@@ -67,6 +67,76 @@ func (r testRanker) Rank(_ context.Context, question string, texts []string) ([]
 	return r(question, texts)
 }
 
+type testAllRanker struct{ testRanker }
+
+func TestScopedAudioRetainsTranscriptWhenRerankerRejectsAll(t *testing.T) {
+	start, end := int64(0), int64(4000)
+	for _, scope := range []string{"audio", ""} {
+		session := querySession{resourceID: scope, service: &Service{
+			Search: testSearcher{{ResourceID: "audio", FragmentID: "transcript", ContentType: "audio/flac", StartMS: &start, EndMS: &end, Text: "La pista cerró durante tres horas."}},
+			Ranker: testRanker(func(string, []string) ([]int, error) { return nil, nil }),
+		}}
+		hits, err := session.retrieve(t.Context(), "¿Cuánto duró el cierre?")
+		if err != nil || (scope != "") != (len(hits) == 1) {
+			t.Fatalf("scope %q: found %d fragments, error %v", scope, len(hits), err)
+		}
+	}
+}
+
+func (r testAllRanker) Rank(context.Context, string, []string) ([]int, error) {
+	return []int{0}, nil
+}
+
+func (r testAllRanker) RankAll(_ context.Context, question string, texts []string) ([]int, error) {
+	return r.testRanker(question, texts)
+}
+
+func TestRetrieveKeepsComplementaryLowScorePassage(t *testing.T) {
+	session := querySession{service: &Service{
+		Search: testSearcher{
+			{FragmentID: "metric", Text: "margen directo: 42"},
+			{FragmentID: "period", Text: "octubre-diciembre"},
+		},
+		Ranker: testAllRanker{testRanker(func(string, []string) ([]int, error) {
+			return []int{0, 1}, nil
+		})},
+	}}
+	got, err := session.retrieve(t.Context(), "margen directo de octubre-diciembre")
+	if err != nil || len(got) != 2 || got[1].FragmentID != "period" {
+		t.Fatalf("missing complementary period: %+v, %v", got, err)
+	}
+}
+
+func TestScopedDirectMarginKeepsComplementaryTable(t *testing.T) {
+	session := querySession{resourceID: "report", service: &Service{
+		Search: testSearcher{
+			{ResourceID: "report", FragmentID: "formula", Text: "El margen directo se calcula como ingresos menos costes directos."},
+			{ResourceID: "report", FragmentID: "table", Text: "| Octubre-diciembre | 132.000 | 73.000 |"},
+		},
+		Ranker: testAllRanker{testRanker(func(string, []string) ([]int, error) { return []int{0, 1}, nil })},
+	}}
+	got, err := session.retrieve(t.Context(), "margen directo de octubre-diciembre")
+	if err != nil || len(got) != 2 || got[1].FragmentID != "table" {
+		t.Fatalf("missing scoped table: %+v, %v", got, err)
+	}
+}
+
+func TestRetrieveKeepsFinalQuarterOfTable(t *testing.T) {
+	const row = "| Octubre-diciembre | 132.000 | 73.000 |"
+	table := "| Trimestre | Ingresos | Costes directos |\n" + strings.Repeat("| Enero-marzo | 84.000 | 49.500 |\n", 20) + row
+	if len([]rune(table)) <= 700 || len([]rune(table)) > maxExcerpt {
+		t.Fatalf("test table length %d does not exercise excerpt boundary", len([]rune(table)))
+	}
+	session := querySession{resourceID: "report", service: &Service{
+		Search: testSearcher{{ResourceID: "report", FragmentID: "table", Text: table}},
+		Ranker: testRanker(func(string, []string) ([]int, error) { return []int{0}, nil }),
+	}}
+	got, err := session.retrieve(t.Context(), "margen directo de octubre-diciembre")
+	if err != nil || len(got) != 1 || !strings.Contains(got[0].Text, row) {
+		t.Fatalf("final quarter was omitted: count=%d, error=%v", len(got), err)
+	}
+}
+
 func TestRankQuotedSentencesUsesTheOriginalQuestionAndKeepsProvenance(t *testing.T) {
 	const question = "¿Qué hay que volver a pedir?"
 	const opening = "Se conservan los vectores."
@@ -124,6 +194,48 @@ type testSearcher []processing.Result
 
 func (s testSearcher) Search(context.Context, string, string, string, int) ([]processing.Result, error) {
 	return s, nil
+}
+
+func TestQueryRetriesMalformedEvidenceSelectionWithSchema(t *testing.T) {
+	calls := 0
+	service := Service{
+		Search: testSearcher{{FragmentID: "row", Text: "margen_directo: 42"}},
+		Ranker: testRanker(func(string, []string) ([]int, error) { return []int{0}, nil }),
+		Chat: testChat(func(_ []Message, schema json.RawMessage) Message {
+			calls++
+			if string(schema) != quotesSchema {
+				t.Fatalf("unexpected schema: %s", schema)
+			}
+			if calls == 1 {
+				return Message{Content: ""}
+			}
+			return Message{Content: `{"quotes":[]}`}
+		}),
+	}
+	got, err := service.Query(t.Context(), "prueba-csv", "¿Cuál fue el margen directo?", "")
+	if err != nil || got.Status != "insufficient_evidence" || calls != 2 {
+		t.Fatalf("query result %+v, calls=%d, error=%v", got, calls, err)
+	}
+}
+
+func TestUnscopedRetrieveCollapsesIdenticalPassages(t *testing.T) {
+	session := querySession{service: &Service{
+		Search: testSearcher{
+			{ResourceID: "first", FragmentID: "a", Text: "margen_directo: 42"},
+			{ResourceID: "second", FragmentID: "b", Text: "margen_directo: 42"},
+			{ResourceID: "second", FragmentID: "c", Text: "periodo: octubre-diciembre"},
+		},
+		Ranker: testRanker(func(_ string, texts []string) ([]int, error) {
+			if len(texts) != 2 {
+				t.Fatalf("reranker received %d passages, want 2", len(texts))
+			}
+			return []int{0, 1}, nil
+		}),
+	}}
+	got, err := session.retrieve(t.Context(), "¿Cuál fue el margen directo de octubre-diciembre?")
+	if err != nil || len(got) != 2 || got[0].ResourceID != "first" || got[1].FragmentID != "c" {
+		t.Fatalf("unexpected evidence: %+v, %v", got, err)
+	}
 }
 
 func TestScopedPhotoKeepsOCRAndDescriptionWhenRerankerDropsThem(t *testing.T) {
