@@ -1,123 +1,123 @@
-# MAR — Arquitectura tecnológica
+# MAR - Technical Architecture
 
-> **Estado:** Revisión 2 — base para implementación
-> **Alcance:** definición técnica, responsabilidades, límites modulares, comunicación, estructura del repositorio y entornos.
-> **Seguridad:** documento diseñado siguiendo la documentación corporativa de **ENS Alta** (RD 311/2022). No se fija ningún mecanismo concreto de autenticación por defecto; se preparan puntos de extensión. **No se declara cumplimiento** hasta que las medidas estén implementadas y validadas.
-> **Decisiones registradas:** `docs/adr/` · **Avance:** `docs/ROADMAP.md`
-
----
-
-## Índice
-
-1. [Resumen esquemático de la aplicación](#1-resumen-esquemático-de-la-aplicación)
-2. [Tecnologías y responsabilidades](#2-tecnologías-y-responsabilidades)
-3. [Arquitectura general (Mermaid)](#3-arquitectura-general-mermaid)
-4. [Flujo de ingesta y procesamiento multimedia](#4-flujo-de-ingesta-y-procesamiento-multimedia)
-5. [Flujo de consulta Agentic RAG](#5-flujo-de-consulta-agentic-rag)
-6. [Estructura del repositorio (monorepo)](#6-estructura-del-repositorio-monorepo)
-7. [Comunicación entre componentes](#7-comunicación-entre-componentes)
-8. [Separación CPU / GPU](#8-separación-cpu--gpu)
-9. [Entorno de desarrollo local y despliegue en Azure](#9-entorno-de-desarrollo-local-y-despliegue-en-azure)
-10. [Principios arquitectónicos y evolución a microservicios](#10-principios-arquitectónicos-y-evolución-a-microservicios)
-11. [Estrategia de almacenamiento vectorial (Qdrant)](#11-estrategia-de-almacenamiento-vectorial-qdrant)
-12. [Gestión de trabajos y procesamiento asíncrono](#12-gestión-de-trabajos-y-procesamiento-asíncrono)
-13. [Contratos de API iniciales](#13-contratos-de-api-iniciales)
-14. [Validación de compatibilidad modelo ↔ motor](#14-validación-de-compatibilidad-modelo--motor)
-15. [Seguridad y ENS Alta](#15-seguridad-y-ens-alta)
-16. [Cuestiones abiertas](#16-cuestiones-abiertas)
-17. [Referencias](#17-referencias)
+> Status: Revision 2 - basis for implementation
+> Scope: technical definition, responsibilities, modular boundaries, communication, repository structure, and environments.
+> **Security:** Designed with reference to the organization’s ENS Alta documentation (RD 311/2022). Authentication integration points are available. ENS Alta compliance requires implementation and validation of the applicable measures.
+> **Recorded decisions:** `docs/adr/` · **Progress:** `docs/ROADMAP.md`
 
 ---
 
-## 1. Resumen esquemático de la aplicación
+## Contents
 
-**MAR** es un motor backend de conocimiento multimodal. Procesa documentos, imágenes, audio y vídeo; extrae y clasifica información; genera embeddings; y responde consultas mediante **Agentic RAG**. No tiene frontend propio: toda su funcionalidad se expone como **API REST JSON** para aplicaciones externas.
+1. [Application overview](#1-application-overview)
+2. [Technology and responsibilities](#2-technology-and-responsibilities)
+3. [System architecture (Mermaid)](#3-system-architecture-mermaid)
+4. [Ingestion and media processing flow](#4-ingestion-and-media-processing-flow)
+5. [Agentic RAG query flow](#5-agentic-rag-query-flow)
+6. [Repository structure (monorepo)](#6-repository-structure-monorepo)
+7. [Component communication](#7-component-communication)
+8. [CPU / GPU separation](#8-cpu--gpu-separation)
+9. [Local development and Azure deployment](#9-local-development-and-azure-deployment)
+10. [Architectural principles and evolution to microservices](#10-architectural-principles-and-evolution-to-microservices)
+11. [Vector storage strategy (Qdrant)](#11-vector-storage-strategy-qdrant)
+12. [Job management and asynchronous processing](#12-job-management-and-asynchronous-processing)
+13. [Initial API contracts](#13-initial-api-contracts)
+14. [Model and engine compatibility](#14-model-and-engine-compatibility)
+15. [Security and ENS Alta](#15-security-and-ens-alta)
+16. [Open questions](#16-open-questions)
+17. [References](#17-references)
 
-Forma de despliegue inicial: **monolito modular en Go** + worker Python de procesamiento multimedia + servidores de inferencia independientes en GPU. Diseñado desde el primer día para **evolucionar a microservicios** sin reescribir la lógica de negocio.
+---
 
-| Plano | Contenido | Naturaleza |
+## 1. Application overview
+
+**MAR** is a multi-modal knowledge backend engine. It processes documents, images, audio and video; extracts and classifies information; generates embeddings; and answers queries through **Agentic RAG**. It does not have its own frontend: all its functionality is exposed as **REST JSON API** for external applications.
+
+Initial deployment approach: **modular monolith in Go** + Python worker for multimedia processing + independent inference servers on GPUs. Designed from the first day to evolve into microservices without rewriting business logic.
+
+| Layer | Responsibilities | Execution model |
 |---|---|---|
-| **Exposición** | API REST (Go + Gin), contrato OpenAPI | Síncrono, CPU |
-| **Dominio y casos de uso** | Módulos `ingestion`, `jobs`, `classification`, `indexing`, `search`, `rag` | Síncrono + asíncrono, CPU |
-| **Mensajería** | Azure Service Bus (colas y topics): transporte de mensajes, **no** fuente de verdad | Asíncrono |
-| **Estado operativo** | Azure Table Storage: estados de trabajos y metadatos operativos | Almacenamiento |
-| **Procesamiento multimedia** | Docling, Tesseract, FFmpeg, OpenCV, faster-whisper en un worker Python modular | Asíncrono, CPU |
-| **Inferencia** | 6 modelos servidos por motores estándar (NVIDIA NIM, vLLM, CTranslate2) | Síncrono por HTTP o por cola, GPU |
-| **Persistencia de contenido** | Azure Blob Storage (originales y derivados) y Qdrant (vectores y metadatos) | Almacenamiento |
+| Exposition | API REST (Go + Gin), contrato OpenAPI | Synchronous, CPU |
+| Domain and use cases | Modules `ingestion`, `jobs`, `classification`, `indexing`, `search`, `rag` | Synchronous + asynchronous, CPU |
+| Messaging | Azure Service Bus (queues and topics): message transport, **not** true source | Asynchronous |
+| Operational state | Azure Table Storage: job states and operational metadata | Storage |
+| **Media processing** | Docling, Tesseract, FFmpeg, OpenCV and faster-whisper in a modular Python worker | Asynchronous, CPU |
+| **Inference** | Six models served by standard engines (NVIDIA NIM, vLLM, CTranslate2) | Synchronous over HTTP or via a queue, GPU |
+| Content persistence | Azure Blob Storage (original and derived) and Qdrant (vectors and metadata) | Storage |
 | **Observabilidad** | Azure Monitor / Log Analytics + trazas correlacionadas | Transversal |
 
-Flujo macro:
+Macro flow:
 
 ```
-Subida ─▶ Blob ─▶ Job (Table Storage) ─▶ Service Bus ─▶ Worker multimedia (Python) + Modelos (GPU)
+Upload ─▶ Blob ─▶ Job (Table Storage) ─▶ Service Bus ─▶ Media worker (Python) + Models (GPU)
                                                               └─▶ Embeddings ─▶ Qdrant
 
-Consulta ─▶ API Go ─▶ Agente RAG (Go) ─▶ Qdrant ─▶ RRF ─▶ Reranker ─▶ Qwen3 (tools) ─▶ Respuesta + fuentes
+Query ─▶ Go API ─▶ RAG agent (Go) ─▶ Qdrant ─▶ RRF ─▶ Reranker ─▶ Qwen3 (tools) ─▶ Answer + sources
 ```
 
 ---
 
-## 2. Tecnologías y responsabilidades
+## 2. Technology and responsibilities
 
-Versiones verificadas en el momento de redactar este documento contra los repositorios públicos de cada dependencia (no se fijan versiones inventadas; las versiones concretas se confirman al instalar y quedan registradas en `go.mod` para Go y en `workers/media/requirements.txt` para el worker Python).
+Reference versions were checked against each component’s public repository when this document was drafted. Installed versions are confirmed during setup and recorded in `go.mod` for Go and `workers/media/requirements.txt` for the Python worker.
 
-| Tecnología | Componente / capa | Responsabilidad | Versión de referencia |
+| Technology | Component / layer | Responsibility | Reference version |
 |---|---|---|---|
-| **Go** | Lenguaje del backend | Lógica de negocio, orquestación, concurrencia de jobs y agente RAG | 1.27.4 (instalada) |
-| **Gin** | Framework HTTP | Enrutado REST, middleware, validación de payloads, respuestas JSON | v1.12.0 |
-| **`log/slog`** | Logging | Logging estructurado JSON nativo, sin dependencias externas | stdlib |
-| **OpenAPI / Swagger** | Contrato y documentación | Contrato público de la API, generación de clientes y UI de pruebas | OpenAPI 3 |
-| **Qdrant** | Base de datos vectorial | Embeddings, metadatos, filtrado por `tenant_id`, búsqueda semántica (densa, dispersa, multivector) | servidor 1.20.x |
-| **Qdrant Go Client** | Adaptador de persistencia | Comunicación Go ↔ Qdrant (gRPC) | v1.20.2 |
-| **Qdrant Dashboard** | Administración | Inspección de colecciones, puntos y filtros | incluido en la imagen |
-| **Azure Blob Storage** | Almacenamiento de objetos | Originales y derivados (texto, JSON, frames, transcripciones, miniaturas) | `azblob` v1.8.3 |
-| **Azure Table Storage** | Estado operativo (propuesta inicial) | Estados y metadatos de trabajos, idempotencia, outbox de publicación | `aztables` v1.4.1 |
-| **Azure Service Bus** | Mensajería | Colas y topics: transporte, reintentos, DLQ. **No es fuente de verdad** | `azservicebus` v1.11.0 |
-| **Azure Identity** | Autenticación de servicios | Identidad gestionada y credenciales por entorno | `azidentity` v1.15.0 |
-| **Azure Container Registry** | Registro de imágenes | Distribución de imágenes Docker del backend, workers e inferencia | gestionado |
-| **Azure Container Apps** | Ejecución | Backend, workers y media worker; escalado por eventos y a cero | gestionado |
-| **Azure GPU VM / AKS** | Ejecución GPU | Servidores de inferencia (vLLM, NIM, faster-whisper) | dimensionamiento pendiente |
-| **Azure Monitor / Log Analytics** | Observabilidad | Métricas, logs, trazas, alertas | gestionado |
-| **Docker** | Contenerización | Empaquetado de todos los componentes | 29.10.0 (instalada) |
-| **Docker Compose** | Desarrollo local | Orquestación del entorno de desarrollo | v5.7.0 (instalada) |
-| **Azurite** | Emulación local | Emula Azure Blob Storage y Azure Table Storage | imagen oficial |
-| **Python** | Componentes especializados | Procesamiento multimedia desacoplado (un worker modular, no un microservicio por herramienta) | 3.12 (instalada) |
-| **Docling** | Extracción de documentos | Conversión y estructuración de PDF/Office/HTML a Markdown/JSON | por confirmar al instalar |
-| **Tesseract OCR** | Reconocimiento óptico | Texto de escaneos e imágenes sin capa de texto | por confirmar al instalar |
-| **FFmpeg** | Vídeo / audio | Extracción de audio, keyframes y segmentación temporal | por confirmar al instalar |
-| **OpenCV** | Visión por computador | Preprocesado de imagen y análisis de frames | por confirmar al instalar |
-| **Cosmos-Embed1** | Modelo (NVIDIA NIM) | Embeddings visuales vídeo-texto; búsqueda de escenas | ver §14 |
-| **Faster-Whisper** | Modelo (Python + CTranslate2) | Transcripción con timestamps sincronizados | ver §14 |
-| **BGE-M3** | Modelo (FlagEmbedding / vLLM) | Embeddings textuales (denso, disperso, multivector) | ver §14 |
-| **Qwen3-VL** | Modelo (vLLM) | Comprensión visual: objetos, acciones, evidencias | ver §14 |
-| **Qwen3** | Modelo (vLLM) | Razonamiento, Agentic RAG, planificación de herramientas, respuestas | ver §14 |
-| **BGE Reranker v2 M3** | Modelo (FlagEmbedding / vLLM) | Reordenación de resultados textuales | ver §14 |
+| **Go** | Backend language | Business logic, orchestration, job concurrency, and RAG agent | 1.27.4 (instalada) |
+| **Gin** | Framework HTTP | REST routing, middleware, payload validation, JSON responses | v1.12.0 |
+| **`log/slog`** | Logging | Native structured JSON logging without external dependencies | stdlib |
+| **OpenAPI / Swagger** | Contract and documentation | Public procurement contract of the API, customer generation and test UI | OpenAPI 3 |
+| **Qdrant** | Vectorial database | Embeddings, metadata, filtering by `tenant_id`, semantic search (dense, sparse, multi-vector) | server 1.20.x |
+| **Qdrant Go Client** | Persistence adapter | Communication Go ↔ Qdrant (gRPC) | v1.20.2 |
+| **Qdrant Dashboard** | Administration | Collection inspection, points and filters | included in the image |
+| **Azure Blob Storage** | Object storage | Original and derivatives (text, JSON, frames, transcripts, thumbnails) | `azblob` v1.8.3 |
+| **Azure Table Storage** | Operational state (initial proposal) | States and metadata of jobs, idempotency, publication outbound | `aztables` v1.4.1 |
+| **Azure Service Bus** | Messaging | Queues and topics for transport, retries and the dead-letter queue. It is not the source of truth. | `azservicebus` v1.11.0 |
+| **Azure Identity** | Service authentication | Managed identity and credentials by environment | `azidentity` v1.15.0 |
+| **Azure Container Registry** | Image registration | Distribution of Docker images for the backend, workers and inference | managed |
+| **Azure Container Apps** | Execution | Backend, workers and media worker; scaling by events and zero | managed |
+| **Azure GPU VM / AKS** | GPU execution | Inference servers (vLLM, NIM, faster-whisper) | pending sizing |
+| **Azure Monitor / Log Analytics** | Observabilidad | Metrics, logs, traces, alerts | managed |
+| **Docker** | Containment | Packaging of all components | 29.10.0 (instalada) |
+| **Docker Compose** | Local development | Orchestration of the development environment | v5.7.0 (installed) |
+| **Azurite** | Local emulation | Emulate Azure Blob Storage and Azure Table Storage | official image |
+| **Python** | Componentes especializados | Decoupled media processing (a modular worker, not a tool-specific microservice) | 3.12 (instalada) |
+| **Docling** | Document extraction | Conversion and structuring of PDF/Office/HTML to Markdown/JSON | to confirm upon installation |
+| **Tesseract OCR** | Optical recognition | Text of scans and images without text layer | to confirm upon installation |
+| **FFmpeg** | Video / Audio | Audio extraction, keyframes, and temporal segmentation | to confirm upon installation |
+| **OpenCV** | Computer vision | Image preprocessing and frame analysis | to confirm upon installation |
+| **Cosmos-Embed1** | Model (NVIDIA NIM) | Visual and video-text embeddings for scene search | See §14 |
+| **Faster-Whisper** | Model (Python + CTranslate2) | Timestamped transcription | See §14 |
+| **BGE-M3** | Model (FlagEmbedding / vLLM) | Text embeddings (dense, sparse, multivector) | See §14 |
+| **Qwen3-VL** | Model (vLLM) | Visual understanding of objects, actions and evidence | See §14 |
+| **Qwen3** | Model (vLLM) | Reasoning, Agentic RAG, tool planning and answers | See §14 |
+| **BGE Reranker v2 M3** | Model (FlagEmbedding / vLLM) | Reranking of text results | See §14 |
 
-Criterio de dependencias: se prefieren **stdlib y SDK oficiales de Azure**. No se incorporan frameworks adicionales sin justificación técnica registrada en un ADR.
+Dependency criteria: prefer standard library and official SDKs of Azure. Additional frameworks are not incorporated unless there is technical justification registered in an ADR.
 
 ---
 
-## 3. Arquitectura general (Mermaid)
+## 3. System architecture (Mermaid)
 
 ```mermaid
 flowchart TB
-    subgraph EXT["Aplicaciones externas (sin frontend propio)"]
-        EXT1["Cliente web / móvil"]
-        EXT2["Sistemas corporativos / integraciones"]
+    subgraph EXT["External applications (no built-in frontend)"]
+        EXT1["Web / mobile client"]
+        EXT2["Enterprise systems / integrations"]
     end
 
-    subgraph CP["Plano de control y negocio — CPU (Azure Container Apps)"]
+    subgraph CP["Control and business plane — CPU (Azure Container Apps)"]
         API["API REST<br/>Go + Gin + OpenAPI"]
-        JM["Módulo jobs<br/>casos de uso + estados"]
-        RAG["Módulo rag<br/>agente + herramientas (Go)"]
-        WK["Módulo ingestion / classification / indexing<br/>workers Go"]
+        JM["Jobs module<br/>use cases + states"]
+        RAG["RAG module<br/>agent + tools (Go)"]
+        WK["Ingestion / classification / indexing modules<br/>Go workers"]
     end
 
-    subgraph MQ["Mensajería asíncrona"]
-        SB["Azure Service Bus<br/>colas + topics + DLQ"]
+    subgraph MQ["Asynchronous messaging"]
+        SB["Azure Service Bus<br/>queues + topics + DLQ"]
     end
 
-    subgraph MEDIA["Procesamiento multimedia — CPU (Python)"]
+    subgraph MEDIA["Media processing — CPU (Python)"]
         DOCL["Docling"]
         OCR["Tesseract OCR"]
         FFM["FFmpeg"]
@@ -125,7 +125,7 @@ flowchart TB
         WHSP["faster-whisper"]
     end
 
-    subgraph INF["Inferencia de modelos — GPU"]
+    subgraph INF["Model inference — GPU"]
         NIM["NVIDIA NIM<br/>Cosmos-Embed1"]
         VQ["vLLM<br/>Qwen3"]
         VVL["vLLM<br/>Qwen3-VL"]
@@ -133,14 +133,14 @@ flowchart TB
         VRK["vLLM / FlagEmbedding<br/>BGE Reranker v2 M3"]
     end
 
-    subgraph STO["Persistencia"]
-        BLOB["Azure Blob Storage<br/>originales + derivados"]
+    subgraph STO["Persistence"]
+        BLOB["Azure Blob Storage<br/>originals + derivatives"]
         QDR["Qdrant<br/>text_embeddings / visual_embeddings"]
         TBL["Azure Table Storage<br/>jobs + outbox"]
         QDD["Qdrant Dashboard"]
     end
 
-    subgraph OBS["Observabilidad"]
+    subgraph OBS["Observability"]
         MON["Azure Monitor / Log Analytics"]
     end
 
@@ -168,7 +168,7 @@ flowchart TB
     RAG --> QDR
     WK --> BLOB
     WK --> QDR
-    QDD -.->|consulta| QDR
+    QDD -.->|query| QDR
     API -.-> MON
     WK -.-> MON
     RAG -.-> MON
@@ -176,81 +176,81 @@ flowchart TB
     STO -.-> MON
 ```
 
-> En la implementación inicial **todos los módulos Go se ejecutan en el mismo binario** (`cmd/api`) y los consumidores en `cmd/worker`. El diagrama refleja límites lógicos, no despliegues separados.
+> In the initial implementation, all Go modules are executed in the same binary (`cmd/api`), and the consumers in `cmd/worker`. The diagram reflects logical boundaries, not separate deployments.
 
 ---
 
-## 4. Flujo de ingesta y procesamiento multimedia
+## 4. Ingestion and media processing flow
 
 ```mermaid
 flowchart LR
-    UP["Subida de archivo<br/>(multipart o URL)"] --> API["API REST (Go)<br/>valida y autentica"]
-    API --> BLOB[("Azure Blob Storage<br/>contenedor: raw")]
-    API --> JOB["Módulo jobs<br/>estado = PENDING"]
+    UP["File upload<br/>(multipart or URL)"] --> API["API REST (Go)<br/>validates and authenticates"]
+    API --> BLOB[("Azure Blob Storage<br/>container: raw")]
+    API --> JOB["Jobs module<br/>status = PENDING"]
     JOB --> TBL[("Azure Table Storage<br/>jobs + outbox")]
-    JOB --> RELAY["Publicador outbox"]
-    RELAY --> SB["Service Bus<br/>cola: ingestion<br/>estado = QUEUED"]
-    SB --> ROUTE["Worker de ingesta (Go)<br/>idempotente + clasificación MIME"]
-    ROUTE --> TBL2[("estado = PROCESSING")]
+    JOB --> RELAY["Outbox publisher"]
+    RELAY --> SB["Service Bus<br/>queue: ingestion<br/>status = QUEUED"]
+    SB --> ROUTE["Ingestion worker (Go)<br/>idempotent + MIME classification"]
+    ROUTE --> TBL2[("status = PROCESSING")]
 
-    ROUTE -->|documento| D1["Docling<br/>extracción estructurada"]
-    D1 --> D2["Tesseract OCR<br/>si no hay capa de texto"]
-    ROUTE -->|imagen| I1["OpenCV<br/>preprocesado"]
-    ROUTE -->|audio| A1["FFmpeg<br/>normalización"] --> A2["faster-whisper<br/>transcripción + timestamps"]
-    ROUTE -->|vídeo| V1["FFmpeg<br/>audio + keyframes + segmentos"]
+    ROUTE -->|document| D1["Docling<br/>structured extraction"]
+    D1 --> D2["Tesseract OCR<br/>when there is no text layer"]
+    ROUTE -->|image| I1["OpenCV<br/>preprocessing"]
+    ROUTE -->|audio| A1["FFmpeg<br/>normalization"] --> A2["faster-whisper<br/>transcription + timestamps"]
+    ROUTE -->|video| V1["FFmpeg<br/>audio + keyframes + segments"]
     V1 --> A2
-    V1 --> V2["OpenCV<br/>análisis de frames"]
+    V1 --> V2["OpenCV<br/>frame analysis"]
 
-    D2 --> CHUNK["Fragmentación + metadatos<br/>(página, sección, offsets)"]
-    I1 --> VIS["Descripción visual<br/>Qwen3-VL"]
+    D2 --> CHUNK["Chunking + metadata<br/>(page, section, offsets)"]
+    I1 --> VIS["Visual description<br/>Qwen3-VL"]
     V2 --> VIS
     A2 --> CHUNK
 
-    CHUNK --> EMBT["Embeddings texto<br/>BGE-M3 → text_embeddings"]
+    CHUNK --> EMBT["Text embeddings<br/>BGE-M3 → text_embeddings"]
     VIS --> EMBT
-    V1 --> EMBV["Embeddings visuales<br/>Cosmos-Embed1 → visual_embeddings"]
+    V1 --> EMBV["Visual embeddings<br/>Cosmos-Embed1 → visual_embeddings"]
 
-    EMBT --> UPS["Upsert idempotente en Qdrant<br/>point id determinista"]
+    EMBT --> UPS["Idempotent Qdrant upsert<br/>deterministic point ID"]
     EMBV --> UPS
-    CHUNK --> DERIV[("Blob: derivados")]
-    UPS --> DONE["estado = COMPLETED<br/>progreso y trazas"]
+    CHUNK --> DERIV[("Blob: derivatives")]
+    UPS --> DONE["status = COMPLETED<br/>progress and traces"]
     DERIV --> DONE
 ```
 
-| # | Etapa | Ejecuta | Salida |
+| # | Stage | Component | Output |
 |---|---|---|---|
-| 1 | Recepción y validación | API Go (módulo `ingestion`) | Original en Blob + job `PENDING` |
-| 2 | Encolado fiable | Módulo `jobs` (outbox → Service Bus) | Mensaje `IngestJobMessage` v1, job `QUEUED` |
-| 3 | Consumo idempotente y clasificación | Worker Go (`classification`) | Tipo de pipeline y job `PROCESSING` |
-| 4 | Extracción | Worker Python | Texto, estructura, frames, audio normalizado |
-| 5 | Enriquecimiento con modelos | GPU | Transcripciones, descripciones visuales, embeddings |
-| 6 | Fragmentación y embeddings de texto | Go + BGE-M3 | Fragmentos con metadatos y vectores |
-| 7 | Indexado | Go (`indexing`) + Qdrant | Puntos con payload de trazabilidad |
-| 8 | Derivados y cierre | Go → Blob + Table Storage | Job `COMPLETED` y progreso actualizado |
+| 1 | Receipt and validation | Go API (`ingestion` module) | Original in Blob Storage and a `PENDING` job |
+| 2 | Reliable enqueueing | `jobs` module (outbox → Service Bus) | `IngestJobMessage` v1 and a `QUEUED` job |
+| 3 | Idempotent consumption and classification | Worker Go (`classification`) | Type of pipeline and job `PROCESSING` |
+| 4 | Extraction | Worker Python | Text, structure, frames, normalized audio |
+| 5 | Enhancement with models | GPU | Transcripciones, descripciones visuales, embeddings |
+| 6 | Text segmentation and text embeddings | Go + BGE-M3 | Segments with metadata and vectors |
+| 7 | Indexado | Go (`indexing`) + Qdrant | Points with traceability payload |
+| 8 | Store derivatives and close the job | Go → Blob and Table Storage | `COMPLETED` job and updated progress |
 
-Los fallos irrecuperables marcan el job como `FAILED` con el error persistido; los recuperables se reintentan con backoff y, agotados los intentos, van a la **DLQ** dejando el job en `FAILED`.
+The irreversible failures mark the job as `FAILED` with the persisted error; the recoverable ones are retried with backoff, and after exhausting the attempts, they go to the **DLQ**, leaving the job in `FAILED`.
 
 ---
 
-## 5. Flujo de consulta Agentic RAG
+## 5. Agentic RAG query flow
 
-### 5.1 Diagrama de flujo
+### 5.1 Flowchart
 
 ```mermaid
 flowchart TD
-    Q["Consulta del usuario<br/>(texto y/o referencia multimodal)"] --> API["API REST (Go)<br/>valida + abre sesión de agente"]
-    API --> AG["Agente RAG (Go)<br/>bucle de razonamiento + límites"]
+    Q["User query<br/>(text or multimodal reference)"] --> API["API REST (Go)<br/>validates + starts agent session"]
+    API --> AG["RAG agent (Go)<br/>reasoning loop + limits"]
 
-    AG --> QE["Embedding de consulta<br/>BGE-M3"]
-    QE --> SRCH["Búsqueda vectorial en Qdrant<br/>top-k + filtros tenant_id"]
-    SRCH --> RRK["RRF<br/>fusión de rankings entre espacios"]
-    RRK --> RER["Reordenación textual<br/>BGE Reranker v2 M3"]
-    RER --> CTX["Construcción de contexto<br/>fragmentos + metadatos de origen"]
+    AG --> QE["Query embedding<br/>BGE-M3"]
+    QE --> SRCH["Qdrant vector search<br/>top-k + tenant_id filters"]
+    SRCH --> RRK["RRF<br/>rank fusion across embedding spaces"]
+    RRK --> RER["Text reranking<br/>BGE Reranker v2 M3"]
+    RER --> CTX["Context assembly<br/>fragments + source metadata"]
 
-    CTX --> LLM["Qwen3 (vLLM)<br/>razonamiento y planificación"]
-    LLM --> DEC{"¿Necesita herramienta?"}
+    CTX --> LLM["Qwen3 (vLLM)<br/>reasoning and planning"]
+    LLM --> DEC{"Tool required?"}
 
-    DEC -->|"sí: tool_call"| TOOL["Ejecutor de herramientas (Go)<br/>lista blanca + validación de parámetros"]
+    DEC -->|"yes: tool_call"| TOOL["Tool runner (Go)<br/>allowlist + argument validation"]
     TOOL --> T1["search_documents<br/>search_images<br/>search_audio"]
     TOOL --> T2["search_video_scenes<br/>Cosmos-Embed1"]
     TOOL --> T3["describe_image<br/>Qwen3-VL"]
@@ -262,103 +262,103 @@ flowchart TD
     T4 --> CTX
     T5 --> CTX
 
-    DEC -->|no| ANS["Respuesta fundamentada<br/>+ referencias a fuentes originales"]
-    ANS --> AUD["Trazas: request_id / job_id / tenant_id"]
+    DEC -->|no| ANS["Grounded answer<br/>+ references to original sources"]
+    ANS --> AUD["Traces: request_id / job_id / tenant_id"]
 ```
 
-Herramientas iniciales (registro cerrado y ampliable por configuración):
+Initial tools (closed and expandable by configuration):
 
-| Herramienta | Propósito |
+| Tool | Purpose |
 |---|---|
-| `search_documents` | Recuperación textual en `text_embeddings` (BGE-M3) |
-| `search_images` | Recuperación de descripciones y metadatos de imágenes |
-| `search_audio` | Recuperación de transcripciones y fragmentos de audio |
-| `search_video_scenes` | Recuperación de escenas en `visual_embeddings` (Cosmos-Embed1) |
-| `describe_image` | Descripción bajo demanda con Qwen3-VL |
-| `transcribe_audio` | Transcripción bajo demanda con faster-whisper |
-| `retrieve_original_file` | Referencia firmada al original en Blob |
-| `get_document_fragment` | Fragmento concreto con contexto y offsets |
+| `search_documents` | Textual recovery in `text_embeddings` (BGE-M3) |
+| `search_images` | Image description and metadata recovery |
+| `search_audio` | Transcription recovery and audio fragments restoration |
+| `search_video_scenes` | Scene recovery in `visual_embeddings` (Cosmos-Embed1) |
+| `describe_image` | Custom description with Qwen3-VL |
+| `transcribe_audio` | Demanding transcription with faster-whisper |
+| `retrieve_original_file` | Signed reference to the original in Blob Storage |
+| `get_document_fragment` | Concrete fragment with context and offsets |
 
-### 5.2 Secuencia
+### 5.2 Sequence
 
 ```mermaid
 sequenceDiagram
-    participant C as Cliente externo
+    participant C as External client
     participant A as API Go (Gin)
-    participant G as Agente RAG (Go)
+    participant G as RAG agent (Go)
     participant E as BGE-M3
     participant Q as Qdrant
     participant R as BGE Reranker v2 M3
     participant L as Qwen3 (vLLM)
 
     C->>A: POST /v1/queries
-    A->>G: abrir sesión (tenant_id, request_id, límites)
-    G->>E: embeddings de la consulta
+    A->>G: start session (tenant_id, request_id, limits)
+    G->>E: query embeddings
     E-->>G: vector
-    G->>Q: search(top_k, filtros por tenant_id)
-    Q-->>G: candidatos por colección
-    G->>G: fusión RRF de rankings
-    G->>R: rerank sobre candidatos textuales
-    R-->>G: candidatos reordenados
-    loop Bucle de agente (máx. iteraciones / llamadas / tokens / tiempo)
-        G->>L: chat.completions(mensajes, tools)
-        L-->>G: tool_call | respuesta
-        alt tool_call autorizada
-            G->>Q: ejecutar herramienta con validación previa
-            Q-->>G: resultados
-            G->>R: reordenar resultados textuales
-            R-->>G: contexto actualizado
-        else respuesta final
-            G-->>G: cerrar bucle
+    G->>Q: search(top_k, tenant_id filters)
+    Q-->>G: candidates per collection
+    G->>G: RRF rank fusion
+    G->>R: rerank text candidates
+    R-->>G: reranked candidates
+    loop Agent loop (iteration, call, token and time limits)
+        G->>L: chat.completions(messages, tools)
+        L-->>G: tool_call | answer
+        alt allowed tool_call
+            G->>Q: validate and execute tool
+            Q-->>G: results
+            G->>R: rerank text results
+            R-->>G: updated context
+        else final answer
+            G-->>G: end loop
         end
     end
-    G-->>A: respuesta + referencias + trazas
-    A-->>C: 200 JSON (streaming preparado)
+    G-->>A: answer + references + traces
+    A-->>C: 200 JSON (streaming-ready)
 ```
 
-**Reparto de responsabilidades del agente**
+Agent's responsibilities department
 
-- **Qwen3** razona, planifica y **selecciona** herramientas. No ejecuta nada.
-- **Go** valida parámetros, autoriza, ejecuta y limita (iteraciones, llamadas, tokens, tiempo).
-- **BGE Reranker v2 M3** reordena únicamente contenido **textual**; no se aplica a vectores visuales.
-- El agente **no** ejecuta código, comandos, SQL ni consultas arbitrarias.
-- La arquitectura se prepara para **respuestas en streaming** (paso 1: respuesta completa; paso 2: canal de streaming), sin comprometer el contrato actual.
+- **Qwen3** reasons, plans, and selects tools. Does not execute anything.
+- **Go** validates parameters, authorizes, executes and limits (iterations, calls, tokens, time).
+- **BGE Reranker v2 M3** reorders only textual content; it does not apply to visual vectors.
+- The agent does not execute code, commands, SQL nor arbitrary queries.
+- The architecture is prepared for **streaming responses** (step 1: complete response; step 2: streaming channel), without compromising the current contract.
 
 ---
 
-## 6. Estructura del repositorio (monorepo)
+## 6. Repository structure (monorepo)
 
-Adaptación de la estructura propuesta al contenido ya existente. **El módulo Go permanece en la raíz**: el repositorio `mar-backend` *es* el módulo Go (`module mar-backend`, `go.mod` en la raíz) y moverlo a `backend/` obligaría a un renombrado de módulo sin beneficio funcional. Decisión registrada en `docs/adr/0005-estructura-monorepo.md`.
+Adaptation of the proposed structure to existing content. **The Go module remains at the root**: the repository `mar-backend` is the Go module (`module mar-backend`, `go.mod` in the root) and moving it to `backend/` would require renaming a module with no functional benefit. Decision recorded in `docs/adr/0005-monorepo-structure.md`.
 
 ```text
-mar-backend/                      # raíz del monorepo
+mar-backend/                      # monorepo root
 ├── cmd/
-│   ├── api/                      # binario del servidor HTTP
-│   └── worker/                   # binario de consumidores de Azure Service Bus
+│   ├── api/                      # HTTP server binary
+│   └── worker/                   # Azure Service Bus consumer binary
 ├── internal/
-│   ├── api/                      # servidor HTTP, middleware, router y respuestas
-│   ├── platform/                 # transversal, SIN lógica de negocio
-│   │   ├── config/               # carga y validación de configuración
-│   │   ├── logging/              # slog + campos de correlación
-│   │   ├── ids/                  # generación de identificadores únicos
-│   │   ├── apierr/               # taxonomía de errores y mapeo HTTP
-│   │   ├── accelerator/          # detección de acelerador (GPU/CPU) para los motores
-│   │   ├── storefactory/         # composición de los adaptadores de almacenamiento
-│   │   ├── servicebus/           # cliente de Azure Service Bus
-│   │   └── health/               # liveness / readiness con registro de checks
-│   ├── ingestion/                # módulo: recursos, subida, encolado y worker documental
-│   ├── processing/               # módulo: extracción, indexado y recuperación
-│   ├── rag/                      # módulo: agente, límites, herramientas autorizadas
-│   └── storage/                  # adaptadores de almacenamiento que implementan puertos
-│       ├── tenantstore.go        # envoltorio de aislamiento obligatorio por tenant sobre el puerto vectorial
+│   ├── api/                      # HTTP server, middleware, router and responses
+│   ├── platform/                 # shared infrastructure without business logic
+│   │   ├── config/               # configuration loading and validation
+│   │   ├── logging/              # slog + correlation fields
+│   │   ├── ids/                  # unique identifier generation
+│   │   ├── apierr/               # error taxonomy and HTTP mapping
+│   │   ├── accelerator/          # accelerator detection (GPU/CPU) for inference engines
+│   │   ├── storefactory/         # storage adapter composition
+│   │   ├── servicebus/           # Azure Service Bus client
+│   │   └── health/               # liveness and readiness checks
+│   ├── ingestion/                # resource upload, enqueueing and document worker
+│   ├── processing/               # extraction, indexing and retrieval
+│   ├── rag/                      # agent, limits and allowed tools
+│   └── storage/                  # storage adapters implementing ports
+│       ├── tenantstore.go        # required tenant isolation wrapper for vector storage
 │       ├── blob/                 # Azure Blob Storage
 │       ├── table/                # Azure Table Storage
-│       └── qdrant/               # Qdrant (colecciones, upsert, búsqueda)
+│       └── qdrant/               # Qdrant (collections, upsert and search)
 ├── contracts/
-│   ├── openapi/                  # contrato público (fuente de verdad)
-│   └── events/                   # esquemas JSON de mensajes internos versionados
+│   ├── openapi/                  # canonical public contract
+│   └── events/                   # versioned internal message schemas
 ├── workers/
-│   └── media/                    # worker Python modular (documents / images / audio / video)
+│   └── media/                    # modular Python worker (documents / images / audio / video)
 │       ├── server.py
 │       ├── documents.py
 │       ├── images.py
@@ -367,12 +367,12 @@ mar-backend/                      # raíz del monorepo
 │       ├── visual_embeddings.py
 │       └── requirements.txt
 ├── deploy/
-│   ├── compose/                  # definiciones de Docker Compose
-│   ├── docker/                   # Dockerfiles y scripts de arranque
-│   ├── scripts/                  # scripts de arranque de los modelos
-│   └── servicebus/               # configuración del emulador de Service Bus
+│   ├── compose/                  # Docker Compose definitions
+│   ├── docker/                   # Dockerfiles and startup scripts
+│   ├── scripts/                  # model startup scripts
+│   └── servicebus/               # Service Bus emulator configuration
 ├── docs/
-│   ├── api/                      # colección Postman
+│   ├── api/                      # Postman collection
 │   ├── ARCHITECTURE.md
 │   ├── ROADMAP.md
 │   └── adr/
@@ -382,539 +382,537 @@ mar-backend/                      # raíz del monorepo
 └── go.sum
 ```
 
-**Estructura interna de un módulo Go**
+Internal structure of a Go module
 
-Cada módulo es dueño de sus datos y expone una única superficie pública. Se evita crear subcarpetas vacías: los subpaquetes aparecen solo cuando contienen código real.
+Each module owns its data and exposes a single public surface. Empty subfolders are avoided: subpackages appear only when they contain actual code.
 
 ```text
 internal/jobs/
-├── job.go          # entidad + estados + reglas de transición (dominio puro)
-├── repository.go   # puerto de persistencia (interfaz)
-├── service.go      # casos de uso
-├── memory.go       # adaptador en memoria (desarrollo y pruebas)
-└── table.go        # adaptador Azure Table Storage
+├── job.go          # entity + states + transition rules (pure domain)
+├── repository.go   # persistence port (interface)
+├── service.go      # use cases
+├── memory.go       # in-memory adapter (development and testing)
+└── table.go        # Azure Table Storage adapter
 ```
 
-Reglas de dependencia:
+Dependency rules:
 
-- `cmd/*` → módulos → `platform`.
-- Un módulo **no** accede a los repositorios internos de otro módulo: la comunicación se hace por interfaces públicas del módulo o por eventos.
-- `platform` no importa ningún módulo de negocio.
-- Los adaptadores (`storage/`, `inference/`) implementan puertos definidos por los módulos (inversión de dependencias).
-- Prohibidas las dependencias circulares; se comprueba en CI.
+- `cmd/*` → modules → `platform`.
+- A module does not access internal repositories of another module: communication is done via public interfaces of the module or via events.
+- `platform` No matter any business module.
+- The adapters (`storage/`, `inference/`) implement ports defined by the modules (dependency inversion).
+- Prohibited circular departments; it is verified in CI.
 
 ---
 
-## 7. Comunicación entre componentes
+## 7. Component communication
 
-### 7.1 Matriz de interfaces
+### 7.1 Interface matrix
 
-| Origen | Destino | Modo | Protocolo | Contrato |
+| Source | Destination | Mode | Protocol | Contract |
 |---|---|---|---|---|
-| Aplicación externa | API Go | Síncrono | HTTPS / REST JSON | OpenAPI 3 (`/v1/...`) |
-| Módulo `ingestion` | Azure Blob Storage | Síncrono | HTTPS (`azblob`) | Contenedores `raw`, `derived`, `frames`, `transcripts` |
-| Módulo `jobs` | Azure Table Storage | Síncrono | HTTPS (`aztables`) | Entidades `job` y `outbox` con ETag |
-| Módulo `jobs` | Service Bus | Asíncrono (outbox + relay) | AMQP (`azservicebus`) | `IngestJobMessage` v1 |
-| Worker Go | Worker multimedia Python | Asíncrono o síncrono | Service Bus / HTTP interno | `ProcessRequest` / `ProcessResult` v1 |
-| Worker Go / Agente Go | Motores de inferencia (GPU) | Síncrono | HTTP REST | API compatible con OpenAI (chat, embeddings, score, transcripción) |
-| Módulo `indexing` / `search` | Qdrant | Síncrono | gRPC (`qdrant/go-client`) | Colecciones + payload versionado; acceso solo a través del puerto `TenantVectorStore` (§11.5) |
-| Todos | Azure Monitor | Asíncrono | logs estructurados + OTLP | JSON con `request_id`, `job_id`, `tenant_id` |
+| External application | API Go | Synchronous | HTTPS / REST JSON | OpenAPI 3 (`/v1/...`) |
+| Module `ingestion` | Azure Blob Storage | Synchronous | HTTPS (`azblob`) | Contenedores `raw`, `derived`, `frames`, `transcripts` |
+| Module `jobs` | Azure Table Storage | Synchronous | HTTPS (`aztables`) | Entities `job` and `outbox` with ETag |
+| Module `jobs` | Service Bus | Asynchronous (outbox + relay) | AMQP (`azservicebus`) | `IngestJobMessage` v1 |
+| Go worker | Python media worker | Asynchronous or synchronous | Service Bus / internal HTTP | `ProcessRequest` / `ProcessResult` v1 |
+| Go worker / Go agent | Inference engines (GPU) | Synchronous | HTTP REST | OpenAI-compatible API (chat, embeddings, score, transcription) |
+| Module `indexing`/`search` | Qdrant | Synchronous | gRPC (`qdrant/go-client`) | Collections + versioned payload; access only through port `TenantVectorStore` (§ 11.5) |
+| Todos | Azure Monitor | Asynchronous | logs estructurados + OTLP | JSON with `request_id`, `job_id`, `tenant_id` |
 
-### 7.2 Criterio de síncrono frente a asíncrono
+### 7.2 Synchronous criterion against asynchronous
 
-- **Síncrono (HTTP):** baja latencia y respuesta inmediata — consultas del agente, embeddings de una consulta, descripción puntual de imagen.
-- **Asíncrono (Service Bus):** operaciones pesadas y de duración variable — ingesta, transcripción, extracción de frames, indexado masivo. El cliente recibe un `job_id` y consulta estado o recibe notificación.
+- Synchronous (HTTP): low latency and immediate response - agent queries, query embeddings, brief description of an image.
+- Async (Service Bus): heavy and variable duration operations - ingestion, transcription, frame extraction, mass indexing. The client receives a `job_id` and queries status or receives a notification.
 
-### 7.3 Contratos y garantías
+### 7.3 Contracts and guarantees
 
-| Aspecto | Decisión |
+| Aspect | Decision |
 |---|---|
-| Contrato público | OpenAPI 3 como fuente de verdad; versión en la ruta (`/v1`) |
-| Contrato interno | Esquemas JSON explícitos en `contracts/events/` con campo `schema_version` |
-| Identificadores | `resource_id`, `job_id`, `fragment_id`, `request_id` generados por el backend |
-| Idempotencia | Consumidores idempotentes; `point_id` determinista en Qdrant; clave de idempotencia por mensaje |
-| Entrega | Al menos una vez: **se asume reentrega** y se tolera duplicación |
-| Reintentos | Backoff exponencial acotado + `maxDeliveryCount` + DLQ |
-| Publicación fiable | Patrón **outbox** en Table Storage + relay de publicación (ver §12) |
-| Concurrencia | Actualizaciones condicionales por **ETag** |
-| Correlación | Propagación obligatoria de `request_id`, `job_id` y `tenant_id` |
-| Multi-tenant | `tenant_id` obligatorio en Blob, Table Storage, Qdrant y mensajes; aislamiento de Qdrant impuesto por construcción (§11.5) |
-| Sustitución de modelos | Interfaces Go (`Embedder`, `Transcriber`, `VisionModel`, `ChatModel`, `Reranker`); el motor es un detalle del adaptador |
-| Fallo de inferencia | Timeouts, reintentos acotados, circuit breaker por modelo y degradación explícita (p. ej., respuesta sin rerank) |
+| Public contract | OpenAPI 3 as source of truth; version in the path (`/v1`) |
+| Internal contract | Explicit JSON schemas in `contracts/events/` with the `schema_version` field |
+| Identificadores | `resource_id`, `job_id`, `fragment_id`, `request_id` generated by the backend |
+| Idempotencia | Idempotent consumers; `point_id` deterministic in Qdrant; message-based idempotency key |
+| Delivery | At least once. Redelivery is expected and duplicates are tolerated. |
+| Retries | Bounded exponential backoff, `maxDeliveryCount` and a dead-letter queue |
+| Reliable publication | Outbox pattern in Table Storage + publication relay (see § 12) |
+| Concurrency | Conditional updates using ETags |
+| Correlation | Obligatory propagation of `request_id`, `job_id` and `tenant_id` |
+| Multi-tenant | `tenant_id` required in Blob, Table Storage, Qdrant and messages; isolation of Qdrant imposed by construction (§ 11.5) |
+| Model replacement | Go interfaces (`Embedder`, `Transcriber`, `VisionModel`, `ChatModel`, `Reranker`); the engine is a detail of the adapter |
+| Inference failure | Timeouts, bounded retries, model-based circuit breakers, and explicit degradation (e.g., response without rerank) |
 
-### 7.4 Endpoints de inferencia esperados
+### 7.4 Expected inference endpoints
 
-| Modelo | Endpoint | Formato |
+| Model | Endpoint | Format |
 |---|---|---|
-| Qwen3 | `POST /v1/chat/completions` con `tools` | OpenAI-compatible (`tool_calls`) |
-| Qwen3-VL | `POST /v1/chat/completions` con contenido multimodal | OpenAI-compatible |
+| Qwen3 | `POST /v1/chat/completions` with `tools` | OpenAI-compatible (`tool_calls`) |
+| Qwen3-VL | `POST /v1/chat/completions` with multi-modal content | OpenAI-compatible |
 | BGE-M3 | `POST /v1/embeddings` | OpenAI-compatible |
-| BGE Reranker v2 M3 | `POST /v1/score` o `/rerank` | Cross-encoder query/documento |
-| Cosmos-Embed1 (NIM) | `POST /v1/embeddings` con `request_type` | `query` / `bulk_text` / `bulk_video` |
-| Faster-Whisper | `POST /v1/audio/transcriptions` | Transcripción con timestamps |
+| BGE Reranker v2 M3 | `POST /v1/score` or `/rerank` | Cross-encoder query and document |
+| Cosmos-Embed1 (NIM) | `POST /v1/embeddings` with `request_type` | `query` / `bulk_text` / `bulk_video` |
+| Faster-Whisper | `POST /v1/audio/transcriptions` | Timestamped transcription |
 
-Los adaptadores se configuran por **nombre lógico** (`MAR_MODEL_QWEN3_URL`), de modo que cambiar de motor no afecta a la lógica de negocio.
+The adapters are configured by logical name (`MAR_MODEL_QWEN3_URL`), so changing the engine does not affect business logic.
 
 ---
 
-## 8. Separación CPU / GPU
+## 8. CPU / GPU separation
 
-| Componente | CPU | GPU | Justificación |
+| Component | CPU | GPU | Rationale |
 |---|---|---|---|
-| API REST (Go + Gin) | ✅ | — | I/O y validación |
-| Módulos `jobs`, `ingestion`, `classification`, `indexing`, `search`, `rag` | ✅ | — | Orquestación, reglas y recuperación |
-| Azure Blob / Table / Service Bus / ACR / Monitor | ✅ (gestionado) | — | Servicios gestionados |
-| Qdrant | ✅ | Opcional | Indexado y búsqueda en CPU; GPU solo si el volumen lo justifica |
-| Docling, Tesseract, FFmpeg, OpenCV | ✅ | — | Procesamiento determinista |
-| **BGE-M3** | — | ✅ | Cómputo tensorial intensivo y alto volumen |
-| **BGE Reranker v2 M3** | Admite CPU | ✅ (recomendado) | 0,6 B de parámetros; viable en CPU a baja carga |
-| **Qwen3** | — | ✅ | Inferencia LLM |
-| **Qwen3-VL** | — | ✅ | Inferencia multimodal |
-| **Cosmos-Embed1** (NIM) | — | ✅ | Requiere GPU NVIDIA (≈40 GB+ recomendado) |
-| **Faster-Whisper** | Admite CPU | ✅ (recomendado) | GPU para lotes; CPU como modo degradado |
+| API REST (Go + Gin) | ✅ | — | I/O and validation |
+| Modules `jobs`, `ingestion`, `classification`, `indexing`, `search`, `rag` | ✅ | — | Arrangement, rules and recovery |
+| Azure Blob / Table / Service Bus / ACR / Monitor | ✅ (managed) | — | Managed services |
+| Qdrant | ✅ | Optional | CPU indexing and search. Consider a GPU if volume justifies it. |
+| Docling, Tesseract, FFmpeg, OpenCV | ✅ | — | Deterministic processing |
+| **BGE-M3** | — | ✅ | Intensive and high volume tensor computation |
+| **BGE Reranker v2 M3** | Supported | ✅ (recommended) | 0.6B parameters. CPU is viable under light load. |
+| **Qwen3** | — | ✅ | LLM inference |
+| **Qwen3-VL** | — | ✅ | Multimodal inference |
+| **Cosmos-Embed1** (NIM) | — | ✅ | Requires an NVIDIA GPU (approximately 40 GB or more recommended) |
+| **Faster-Whisper** | Supported | ✅ (recommended) | Use a GPU for batches and CPU as a fallback. |
 
-Consecuencias de diseño:
+Design consequences:
 
-- **Dos planos de escalado independientes:** el plano CPU escala por profundidad de cola y latencia HTTP; el plano GPU, por utilización y cola de inferencia.
-- Los modelos escalan por **carga real de inferencia** (agrupación de lotes), no por número de peticiones HTTP del cliente.
-- **Degradación controlada:** con el plano GPU saturado, la ingesta sigue aceptándose (los jobs esperan en cola) y las consultas pueden servirse sin rerank o con `top-k` reducido.
+- **Two independent scaling plans:** the CPU plan scales by depth of queue and HTTP latency; the GPU plan scales by utilization and inference queue.
+- The models scale by the actual inference load (batching of batches), not by the number of HTTP requests from the client.
+- Controlled degradation: With the GPU plane saturated, the ingestion continues to be accepted (the jobs wait in line) and queries can be served without re-ranking or with `top-k` reduced.
 
 ---
 
-## 9. Entorno de desarrollo local y despliegue en Azure
+## 9. Local development and Azure deployment
 
-### 9.1 Desarrollo local
+### 9.1 Local development
 
-Objetivo: reproducir el sistema sin GPU y sin contratar recursos Azure, con sustitutos locales y mocks explícitos.
+Objective: reproduce the system without GPU and without contracting Azure resources, with explicit local substitutes and explicit mocks.
 
-| Necesidad | Sustituto local |
+| Requirement | Local substitute |
 |---|---|
-| Qdrant | Contenedor oficial Qdrant 1.20.x + Dashboard |
-| Azure Blob Storage | **Azurite** (emulador de Blob) |
-| Azure Table Storage | **Azurite** (emulador de Table) |
-| Azure Service Bus | Emulador de Service Bus; si no cubre el escenario, instancia remota de desarrollo |
-| Azure Container Registry | No aplica en local |
+| Qdrant | Official Qdrant 1.20.x container and Dashboard |
+| Azure Blob Storage | Azurite (Blob emulator) |
+| Azure Table Storage | Azurite (emulator of Table) |
+| Azure Service Bus | Service Bus emulator; if it does not cover the scenario, remote development instance |
+| Azure Container Registry | Not applicable locally |
 | Monitores | Logs estructurados a stdout |
-| Inferencia GPU | Endpoint externo configurable **o** adaptadores mock de desarrollo |
+| GPU inference | Configurable external endpoint or development mock adapters |
 
-Composición prevista en `deploy/compose/compose.yaml`. Implementado en la
-Fase 2 (perfil `app` para el backend Go):
+Projected composition in `deploy/compose/compose.yaml`. Implemented in the
+Phase 2 (profile `app` for the backend Go):
 
 ```text
-servicios: qdrant, azurite, api (backend Go, perfil `app`)
-pendientes:   servicebus, worker, media (Fases 3–4)
-inferencia: por URL externa o mocks; nunca se activan mocks en producción
+services: qdrant, azurite, api (Go backend, profile `app`)
+pending:   servicebus, worker, media (Phases 3–4)
+inference: external URL or mocks; mocks are disabled in production
 ```
 
-Notas de implementación local:
+Local implementation notes:
 
-- **Red interna `mar`**: dentro de Compose los servicios se direccionan por
-  nombre de servicio (`http://qdrant:6334`, `http://azurite:10000/...`), nunca
-  por `localhost`.
-- **Health checks** de contenedor para Qdrant, Azurite y el backend (mediante
-  `bash`/`node`/`wget`, presentes en cada imagen); `api` espera a que Qdrant y
-  Azurite estén sanos.
-- **Azurite** se ejecuta con `--skipApiVersionCheck`: el SDK de Azure para Go
-  envía una versión de API (`x-ms-version`) más reciente que la reconocida por
-  la imagen del emulador. Solo afecta al entorno local.
+- Internal network `mar`: within Compose the services are directed by
+  Service name (`http://qdrant:6334`, `http://azurite:10000/...`), never
+  by `localhost`.
+- **Health checks** of container for Qdrant, Azurite and the backend (through
+ `bash`/`node`/`wget`, as available in each image). The `api` service waits for Qdrant and
+  Azurite remain healthy.
+- **Azurite** is executed with `--skipApiVersionCheck`: the Azure SDK for Go
+  sends a newer API version (`x-ms-version`) than the one recognized by
+  the image of the emulator. Only affects the local environment.
 
-Reglas del entorno local:
+Local environment rules:
 
-- **Mocks de inferencia** identificados explícitamente y activables solo con configuración explícita de desarrollo; el binario **rechaza** los mocks si el entorno es `production`.
-- Los DTO se validan contra `contracts/openapi` y `contracts/events`.
-- La diferencia de versión menor entre el cliente Qdrant y el servidor no debe superar 1.
-- No se descargan pesos de modelos ni se provisiona infraestructura Azure en esta fase.
+- **Inference mocks** identified explicitly and activated only with explicit development configuration; the binary **rejects** the mocks if the environment is `production`.
+- The DTO is validated against `contracts/openapi` and `contracts/events`.
+- The difference between the client Qdrant and the server version should not exceed 1.
+- This phase does not download model weights or provision Azure infrastructure.
 
-### 9.2 Despliegue en Azure
+### 9.2 Deployment in Azure
 
-| Recurso | Uso en MAR | Notas de diseño |
+| Recurso | Use in MAR | Design notes |
 |---|---|---|
-| Resource Group por entorno | Contenedor lógico | `dev` / `staging` / `prod` separados |
-| Azure Container Registry | Imágenes de `mar-api`, `mar-worker`, `mar-media`, motores | Etiquetas inmutables por commit; escaneo de vulnerabilidades |
-| Container Apps Environment (CPU) | API, workers Go, media worker | Escalado por eventos (KEDA) y a cero; `minReplicas` para la API |
-| Container Apps (GPU serverless) | Cargas GPU puntuales o de ráfaga | Sin gestión de nodos |
-| AKS (pools GPU) | Inferencia con GPU persistente (vLLM, NIM) | Autoscaling de nodos GPU |
-| Azure GPU VM | Alternativa aislada para modelos concretos | Dimensionamiento pendiente |
-| Azure Blob Storage | `raw`, `derived`, `frames`, `transcripts` | Ciclo de vida y cifrado en reposo |
-| Azure Table Storage | `resources`, `jobs` (`outbox` en Fase 3) | `PartitionKey = tenant_id`, `RowKey = resource_id`/`job_id`; escalado por partición |
-| Azure Service Bus | Colas `ingestion`, `embedding`, `indexing`; topic de notificaciones | DLQ + reintentos; alertas por profundidad |
-| Qdrant | Servicio vectorial sobre AKS con disco persistente o servicio gestionado | Dashboard solo en red interna |
-| Azure Monitor + Log Analytics | Métricas, trazas y alertas | Alertas: profundidad de cola, p95, uso de GPU, tasa de error |
-| Key Vault | Secretos y claves | Acceso por identidad gestionada |
-| Virtual Network + Private Endpoints | Aislamiento de Blob, Table, Service Bus, Qdrant y ACR | **Inferencia nunca expuesta públicamente** |
+| Resource Group by Environment | Logical container | `dev` / `staging` / `prod` separados |
+| Azure Container Registry | Images for `mar-api`, `mar-worker`, `mar-media` and the inference engines | Immutable commit tags and vulnerability scanning |
+| Container Apps Environment (CPU) | API, workers Go, media worker | Event-driven scaling (KEDA) and zero; `minReplicas` for the API |
+| Container Apps (GPU serverless) | Point charges or burst charges on GPU | Without node management |
+| AKS (pools GPU) | Persistent GPU inference (vLLM, NIM) | GPU node scaling |
+| Azure GPU VM | Alternative isolated for specific models | Pending sizing |
+| Azure Blob Storage | `raw`, `derived`, `frames`, `transcripts` | Life cycle and storage encryption |
+| Azure Table Storage | `resources`, `jobs` (`outbox` in Phase 3 ) | `PartitionKey = tenant_id`, `RowKey = resource_id`/`job_id`; scaling by partition |
+| Azure Service Bus | `ingestion`, `embedding` and `indexing` queues and a notification topic | Dead-letter queue, retries and queue-depth alerts |
+| Qdrant | Vectorial service on AKS with persistent disk or managed service | Dashboard only in internal network |
+| Azure Monitor + Log Analytics | Metrics, traces and alerts | Warnings: queue depth, p95, GPU usage, error rate |
+| Key Vault | Secretos y claves | Managed identity access |
+| Virtual Network + Private Endpoints | Isolation of Blob, Table, Service Bus, Qdrant and ACR | Unexposed inference never publicly disclosed |
 
-Flujo de despliegue:
+Deployment flow:
 
 ```
-Commit ─▶ CI (gofmt + go vet + tests + validación de contratos) ─▶ build imágenes ─▶ push a ACR
-        ─▶ CD (IaC) ─▶ Container Apps (CPU) + AKS/GPU (inferencia)
-        ─▶ verificación post-despliegue (health, humo de ingesta y consulta)
+Commit ─▶ CI (gofmt + go vet + tests + contract validation) ─▶ build images ─▶ push to ACR
+        ─▶ CD (IaC) ─▶ Container Apps (CPU) + AKS/GPU (inference)
+        ─▶ post-deployment verification (health, ingestion and query smoke tests)
 ```
 
 ---
 
-## 10. Principios arquitectónicos y evolución a microservicios
+## 10. Architectural principles and evolution to microservices
 
-### 10.1 Estilo arquitectónico
+### 10.1 Architectural style
 
-| Principio | Aplicación concreta |
+| Principle | Application |
 |---|---|
-| Arquitectura hexagonal (Ports & Adapters) | El dominio define puertos; `storage/`, `inference/` y la capa HTTP aportan adaptadores |
-| DDD pragmático | Un módulo por contexto delimitado, con su lenguaje y sus reglas; sin ceremonia innecesaria |
-| Inversión de dependencias | Los módulos dependen de interfaces, nunca de SDK de Azure, Qdrant o motores concretos |
-| Capas | Dominio → casos de uso → infraestructura → exposición, con dependencias hacia dentro |
-| Arquitectura orientada a eventos | Ingesta y procesamiento se comunican por eventos de Service Bus |
-| Contratos versionados | Internos (`contracts/events`) y externos (`contracts/openapi`) con `schema_version` |
-| Bajo acoplamiento / alta cohesión | Un módulo = una responsabilidad; comunicación por interfaces o eventos |
-| Escalado independiente CPU/GPU | Ver §8 |
-| Sin ciclos ni accesos cruzados | Prohibido importar repositorios internos de otro módulo |
-| Sin sobreingeniería | No se crean interfaces, capas o carpetas sin responsabilidad real y actual |
+| Hexagonal architecture (Ports & Adapters) | The domain defines ports; `storage/`, `inference/` and the HTTP layer contribute adapters. |
+| Pragmatic DDD | A context-bound module with its language and rules; without unnecessary ceremony. |
+| Dependency injection | The modules depend on interfaces, never on Azure SDK, Qdrant or specific engines. |
+| Layers | Domain → use cases → infrastructure → exposure, with dependencies inside |
+| Event-driven architecture | Intake and processing communicate through Service Bus events. |
+| Contratos versionados | Internals (`contracts/events`) and externals (`contracts/openapi`) with `schema_version` |
+| Under coupling / high cohesion | A module = a responsibility; communication through interfaces or events |
+| Independent CPU/GPU scaling | See §8 |
+| Without cycles or cross-connections | Prohibited from importing internal repositories of another module |
+| Without overengineering | No create interfaces, layers or folders without real and current responsibility. |
 
-### 10.2 Comunicación entre módulos hoy y mañana
+### 10.2 Communication between modules today and tomorrow
 
-Hoy: interfaces Go internas en el mismo proceso. Mañana: los mismos puertos se implementan con **adaptadores REST, gRPC o eventos de Service Bus** sin tocar los casos de uso. Es decir, cambiar el transporte no cambia la lógica de negocio.
+Today: internal Go interfaces in the same process. Tomorrow: the same ports are implemented with **REST adaptors, gRPC or Service Bus event adapters**, without touching use cases. That is, changing the transport does not change the business logic.
 
-### 10.3 Futuros microservicios y criterio de extracción
+### 10.3 Future microservices and extraction criterion
 
-| Servicio | Lenguaje | Responsabilidad | Módulo de origen |
+| Service | Language | Responsibility | Origin module |
 |---|---|---|---|
-| API Gateway | Go o servicio gestionado Azure | Punto de entrada de MAR | — |
-| Ingestion Service | Go | Recepción y gestión de archivos | `internal/ingestion` |
-| Job Service | Go | Trabajos, estados y reintentos | `internal/jobs` |
-| Classification Service | Go | Clasificación y enrutado | `internal/classification` |
-| Indexing Service | Go | Indexación y embeddings | `internal/indexing` |
-| Search Service | Go | Búsquedas semánticas y recuperación | `internal/search` |
-| Agentic RAG Service | Go | Agentes, herramientas y respuestas | `internal/rag` |
-| Document Service | Python | Procesamiento de documentos | `workers/media` (pipeline `documents`) |
-| Image Service | Python | Procesamiento de imágenes | `workers/media` (pipeline `images`) |
-| Audio Service | Python | Procesamiento de audio | `workers/media` (pipeline `audio`) |
-| Video Service | Python | Procesamiento de vídeo | `workers/media` (pipeline `video`) |
+| API Gateway | Go o service managed Azure | Entry point of MAR | — |
+| Ingestion Service | Go | Receipt and management of files | `internal/ingestion` |
+| Job Service | Go | Jobs, states and retries | `internal/jobs` |
+| Classification Service | Go | Classification and routing | `internal/classification` |
+| Indexing Service | Go | Indexing and embeddings | `internal/indexing` |
+| Search Service | Go | Semantic searches and recovery | `internal/search` |
+| Agentic RAG Service | Go | Agents, tools and responses | `internal/rag` |
+| Document Service | Python | Document processing | `workers/media` (pipeline `documents`) |
+| Image Service | Python | Image processing | `workers/media` (pipeline `images`) |
+| Audio Service | Python | Audio processing | `workers/media` (pipeline `audio`) |
+| Video Service | Python | Video processing | `workers/media` (pipeline `video`) |
 
-**No se crean ahora.** Se implementan como módulos y se extraen solo cuando exista una necesidad real de escalado, aislamiento o despliegue independiente. La extracción se justifica cuando: el módulo tiene un perfil de recursos claramente distinto, cambia con cadencia propia, requiere aislamiento de seguridad o necesita escalar por separado.
+**Are not created now.** They are implemented as modules and are extracted only when there is a real need for scaling, isolation, or independent deployment. Extraction is justified when: the module has a clearly distinct resource profile, changes at its own pace, requires security isolation, or needs to be scaled separately.
 
-En la arquitectura distribuida, **cada servicio posee sus datos y expone contratos**; se prohíben los accesos directos a los almacenes privados de otro servicio.
+In distributed architecture, **each service has its own data and exposes contracts**; direct access to other services' private stores is prohibited.
 
 ---
 
-## 11. Estrategia de almacenamiento vectorial (Qdrant)
+## 11. Vector storage strategy (Qdrant)
 
-### 11.1 Colecciones
+### 11.1 Collections
 
-| Colección | Modelo | Contenido |
+| Collection | Model | Contents |
 |---|---|---|
-| `text_embeddings` | BGE-M3 | Documentos, transcripciones de audio y descripciones visuales generadas por Qwen3-VL |
-| `visual_embeddings` | Cosmos-Embed1 | Escenas y fragmentos visuales de vídeo |
+| `text_embeddings` | BGE-M3 | Documents, audio transcripts, and visual descriptions generated by Qwen3-VL |
+| `visual_embeddings` | Cosmos-Embed1 | Scene and visual fragments of video |
 
-Separar por modelo es **obligatorio**: nunca se comparan vectores generados por modelos distintos, porque sus espacios no son comparables.
+Separating by model is **required**: never compare vectors generated by different models, because their spaces are not comparable.
 
-### 11.2 Vectores nombrados
+### 11.2 Named vectors
 
-`text_embeddings` puede contener **vectores nombrados** para representar las distintas salidas de BGE-M3:
+`text_embeddings` can contain **named vectors** to represent the different outputs of BGE-M3:
 
-| Nombre | Tipo | Uso |
+| Name | Type | Use |
 |---|---|---|
-| `dense` | denso | Recuperación semántica principal |
-| `sparse` | disperso | Recuperación léxica (coincidencia de términos) |
-| `colbert` | multivector | Reordenación fina por interacción tardía |
+| `dense` | Dense | Primary semantic retrieval |
+| `sparse` | Sparse | Lexical retrieval (term matching) |
+| `colbert` | multivector | Late interaction reordering |
 
-**Condición de motor:** no todos los motores exponen las mismas salidas. FlagEmbedding permite obtener denso, disperso y multivector; vLLM expone recuperación densa (API OpenAI de embeddings). Por tanto, la disponibilidad real de cada vector nombrado se determina **al desplegar el motor elegido** y se refleja en la configuración de la colección. No se asume equivalencia entre motores.
+Engine support varies. FlagEmbedding can produce dense, sparse and multivector outputs. vLLM exposes dense retrieval through the OpenAI embeddings API. Verify which named vectors are available when deploying the chosen engine and reflect that in the collection configuration.
 
-La dimensión densa de BGE-M3 (1024) y la de Cosmos-Embed1 se confirman al desplegar cada contenedor; se registran en la configuración y se validan contra la colección existente al arrancar.
+The dense dimension of BGE-M3 (1024) and that of Cosmos-Embed1 are confirmed by deploying each container; they are recorded in the configuration and validated against the existing collection upon startup.
 
-### 11.3 Metadatos obligatorios por punto
+### 11.3 Mandatory metadata by point
 
-| Campo | Descripción |
+| Field | Description |
 |---|---|
-| `resource_id` | Identificador del recurso original |
-| `fragment_id` | Identificador del fragmento (determinista) |
-| `tenant_id` | Identificador del tenant (filtro obligatorio) |
-| `content_type` | Tipo de contenido: documento, imagen, audio, vídeo, transcripción, descripción visual |
-| `source_uri` | Referencia al archivo original en Blob |
-| `page` / `section` | Página o sección, cuando corresponda |
-| `start_ms` / `end_ms` | Timestamp inicial y final, cuando corresponda |
-| `model_id` / `model_revision` | Modelo y revisión usados para generar el vector |
-| `processed_at` | Fecha de procesamiento |
-| `derived_uri` | Referencia a los derivados almacenados en Blob |
+| `resource_id` | Original resource identifier |
+| `fragment_id` | Fragment identifier (deterministic) |
+| `tenant_id` | Tenant identifier (filter required) |
+| `content_type` | Content type: document, image, audio, video, transcription, visual description |
+| `source_uri` | Reference to the original file in Blob |
+| `page` / `section` | Page or section, when appropriate |
+| `start_ms` / `end_ms` | Start and end timestamps, where applicable |
+| `model_id` / `model_revision` | Model and revision used to generate the vector |
+| `processed_at` | Processing date |
+| `derived_uri` | Reference to stored derivatives in Blob |
 
-Se crean **índices de payload** al menos sobre `tenant_id`, `resource_id` y `content_type`, ya que son filtros constantes.
+Indices of payload are created at least on `tenant_id`, `resource_id`, and `content_type`, since they are constant filters.
 
-### 11.4 Reglas de integración
+### 11.4 Integration rules
 
-- `point_id` **determinista** (derivado de `resource_id` + `fragment_id` + `model_id`), lo que hace el upsert idempotente ante reentregas.
-- Las **descripciones visuales de Qwen3-VL** se indexan como texto con BGE-M3 en `text_embeddings`, manteniendo el vínculo con el frame de origen.
-- Los **fragmentos visuales originales** se procesan con Cosmos-Embed1 según los formatos soportados por el modelo.
-- La combinación de resultados de espacios distintos se hace por **fusión de rankings (RRF)**, nunca comparando puntuaciones directas.
-- El **reranker textual** actúa solo sobre contenido textual.
+- `point_id` deterministic (derived from `resource_id` + `fragment_id` + `model_id`), which makes the upsert idempotent against re-deliveries.
+- The visual descriptions of Qwen3-VL are indexed as text with BGE-M3 in `text_embeddings`, maintaining the link to the original frame.
+- The original visual fragments are processed with Cosmos-Embed1 according to the formats supported by the model.
+- The combination of results from different spaces is done by **fusion of rankings (RRF)**, never comparing direct scores.
+- The **textual reranker** works only on textual content.
 
-### 11.5 Aislamiento obligatorio por tenant
+### 11.5 Mandatory isolation by tenant
 
-El aislamiento multi-tenant en Qdrant **no puede depender del llamador**: es una propiedad del código, no una convención. Para hacerlo obligatorio *por construcción* se usa un envoltorio sobre el puerto vectorial.
+The multi-tenant isolation in Qdrant **cannot depend on the caller**: it is a property of the code, not a convention. To make it mandatory *by construction*, a wrapper is used over the vector port.
 
-- **Puerto de negocio `TenantVectorStore`** (`internal/storage`): todas las operaciones de datos (`Upsert`, `Search`, `Get`, `DeleteByIDs`, `DeleteByFilter`, `Scroll`, `Count`) exigen el `tenantID` como **primer parámetro obligatorio** en su firma. No es posible invocarlas sin declarar el tenant.
-- **Adaptador crudo `VectorStore`**: la interfaz de bajo nivel que implementa `internal/storage/qdrant`. **No implementa** `TenantVectorStore`; aplica exactamente el filtro que recibe y no impone aislamiento. Por tanto no puede inyectarse donde el código de negocio espera el puerto seguro: el compilador lo impide.
-- **Envoltorio `TenantStore`** (`internal/storage/tenantstore.go`): implementa `TenantVectorStore` y delega en el adaptador crudo. Es el único punto por el que el negocio accede a Qdrant (`cmd/api` y `cmd/worker` lo construyen con `storage.NewTenantStore(...)`).
-- **Inyección del filtro**: `Search`, `Scroll`, `Count` y `DeleteByFilter` **añaden siempre** una condición `tenant_id == <autorizado>` en `Must` y **eliminan** cualquier condición sobre `tenant_id` que aporte el llamador (`Must`, `Should` o `MustNot`). Un filtro del llamador no puede sobrescribir ni eludir el filtro obligatorio.
-- **Validación de payload**: en `Upsert`, si un punto declara un `tenant_id` distinto del autorizado se rechaza (`ErrTenantMismatch`); si no lo declara, se rellena con el autorizado.
-- **Protección de identificadores**: antes de escribir, se comprueba que los `point_id` no pertenezcan ya a otro tenant; reutilizar un identificador ajeno se rechaza y no sobrescribe datos.
-- **Rechazo de tenant inválido**: cualquier operación con tenant vacío o malformado se rechaza (`ErrInvalidTenant`) antes de tocar Qdrant. La validación replica la del middleware HTTP, como defensa en profundidad.
-- **Compatibilidad**: no cambia el esquema del payload ni los nombres de campo; el campo `tenant_id` ya existía, así que los datos indexados siguen siendo válidos.
+- Business port `TenantVectorStore` (`internal/storage`): all data operations (`Upsert`, `Search`, `Get`, `DeleteByIDs`, `DeleteByFilter`, `Scroll`, `Count`) require the `tenantID` as mandatory first parameter in their signature. It is not possible to invoke them without declaring the tenant.
+- Raw adapter `VectorStore`: the low-level interface that implements `internal/storage/qdrant`. It does not implement `TenantVectorStore`; it applies exactly the filter received and does not impose isolation. Therefore, it cannot be injected where the business code expects the secure port: the compiler prevents it.
+- Package `TenantStore` (`internal/storage/tenantstore.go`): implements `TenantVectorStore` and delegates to the raw adapter. It is the only point by which the business accesses Qdrant (`cmd/api` and `cmd/worker` build it with `storage.NewTenantStore(...)`).
+- Filter injection: `Search`, `Scroll`, `Count` and `DeleteByFilter` always add a condition `tenant_id == <authorized>` in `Must` and remove any condition on `tenant_id` that the caller provides (`Must`, `Should` or `MustNot`). A caller filter cannot override or bypass the mandatory filter.
+- Validation of payload: in `Upsert`, if a point declares a `tenant_id` different from the authorized one it is rejected (`ErrTenantMismatch`); if it does not declare it, it is filled with the authorized one.
+- Identifier protection: before writing, it is checked that the `point_id` do not already belong to another tenant; reusing an external identifier is rejected and does not overwrite data.
+- Invalid tenant rejection: any operation with an empty or malformed tenant is rejected (`ErrInvalidTenant`) before touching Qdrant. Validation replicates the HTTP middleware HTTP validation as a depth defense.
+- Compatibility: does not change the payload schema nor the field names; the field `tenant_id` already existed, so the indexed data remains valid.
 
-El tenant es un **parámetro por operación**, no un campo del envoltorio: el `Pipeline` es un único componente que atiende a varios tenants, por lo que el ámbito no puede fijarse en la construcción.
+The tenant is an operation parameter, not a field of the wrapper: the `Pipeline` is a single component that handles multiple tenants, therefore the scope cannot be fixed in the construction.
 
 ---
 
-## 12. Gestión de trabajos y procesamiento asíncrono
+## 12. Job management and asynchronous processing
 
-### 12.1 Reparto de responsabilidades
+### 12.1 Responsibility distribution
 
-- **Azure Table Storage**: fuente de verdad del estado y de los metadatos operativos del trabajo.
-- **Azure Service Bus**: transporte de mensajes. **No** es fuente de verdad del estado.
-- **Qdrant**: índice vectorial. **No** se usa como base de datos transaccional de trabajos.
+- **Azure Table Storage**: source of truth for the state and operational metadata of the job.
+- **Azure Service Bus**: message transport. Azure Table Storage owns job state.
+- Qdrant: vector index. **No** is used as a transactional database for jobs.
 
-Claves de diseño de la entidad: `PartitionKey = tenant_id`, `RowKey = job_id`. Esto agrupa los trabajos de un tenant en la misma partición, lo que permite **operaciones de lote transaccionales dentro de la partición** (necesario para el patrón outbox).
+Design keys of the entity: `PartitionKey = tenant_id`, `RowKey = job_id`. This groups the works of a tenant in the same partition, which allows **transactional batch operations within the partition** (necessary for the outbox pattern).
 
-### 12.2 Estados y transiciones
+### 12.2 States and transitions
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> QUEUED : mensaje publicado
-    QUEUED --> PROCESSING : consumido
-    PROCESSING --> COMPLETED : resultado persistido
-    PROCESSING --> QUEUED : reintento (backoff)
-    PROCESSING --> FAILED : error irrecuperable o intentos agotados
-    PENDING --> CANCELLED : cancelación
-    QUEUED --> CANCELLED : cancelación
-    PROCESSING --> CANCELLED : cancelación
-    FAILED --> QUEUED : reproceso explícito
+    PENDING --> QUEUED : message published
+    QUEUED --> PROCESSING : consumed
+    PROCESSING --> COMPLETED : result persisted
+    PROCESSING --> QUEUED : retry (backoff)
+    PROCESSING --> FAILED : unrecoverable error or retries exhausted
+    PENDING --> CANCELLED : cancellation
+    QUEUED --> CANCELLED : cancellation
+    PROCESSING --> CANCELLED : cancellation
+    FAILED --> QUEUED : explicit reprocessing
     COMPLETED --> [*]
     CANCELLED --> [*]
     FAILED --> [*]
 ```
 
-Estados: `PENDING`, `QUEUED`, `PROCESSING`, `COMPLETED`, `FAILED`, `CANCELLED`. Las transiciones no listadas se rechazan en el dominio.
+States: `PENDING`, `QUEUED`, `PROCESSING`, `COMPLETED`, `FAILED`, `CANCELLED`. Unlisted transitions are rejected in the domain.
 
-### 12.3 Mecanismos a implementar de forma progresiva
+### 12.3 Implementing mechanisms progressively
 
-| Mecanismo | Enfoque |
+| Mechanism | Approach |
 |---|---|
-| Persistencia de estados | Entidad `job` en Table Storage con `progress`, `stage`, `attempts`, `last_error` |
-| Identificadores únicos | `job_id` generado por el backend; `point_id` determinista |
-| Idempotencia | Clave de idempotencia por mensaje + upsert determinista en Qdrant |
-| Reintentos | Backoff exponencial acotado; contador `attempts` persistido |
-| DLQ | Cola de mensajes muertos con el motivo y el `job_id` para reproceso |
-| Recuperación ante fallos | Barrido de reconciliación que detecta jobs en `PROCESSING` sin progreso |
-| Control de concurrencia | Actualizaciones condicionales por **ETag**; conflicto → reintento |
-| Cancelación | `POST /v1/jobs/{id}/cancel`; el worker comprueba el estado antes de cada etapa |
-| Progreso | Actualización de `stage` y `progress` por etapa, con marca temporal |
-| Reconciliación | Comparación periódica entre estado persistido y mensajes publicados |
-| Publicación fiable | **Outbox** (ver 12.5) |
+| Persistence of states | Entity `job` in Table Storage with `progress`, `stage`, `attempts`, `last_error` |
+| Unique identifiers | `job_id` generated by the backend; `point_id` deterministic |
+| Idempotencia | Message-based idempotency key + deterministic upsert in Qdrant |
+| Retries | Bounded exponential backoff and a persisted `attempts` counter |
+| DLQ | Dead message queue with reason and `job_id` for reprocessing |
+| Failure recovery | Reconciliation scan that detects jobs in `PROCESSING` without progress |
+| Concurrency control | Conditional updates by **ETag**; conflict → retry |
+| Cancellation | `POST /v1/jobs/{id}/cancel`; the worker checks the status before each stage |
+| Progress | Update `stage` and `progress` at each phase, with a timestamp |
+| Reconciliation | Periodic comparison between persisted state and published messages |
+| Reliable publication | **Outbox** (see §12.5) |
 
-En la fase 3, `COMPLETED` indica que el worker verificó el tamaño y el SHA-256
-del original y clasificó su tipo de pipeline. El recurso sigue en `STORED`.
-El reintento conserva el estado `PROCESSING` y registra la etapa
-`retry_scheduled`. El relay recupera intentos interrumpidos cuando caduca la
-reserva del worker y vuelve a publicar entregas antiguas sin consumir. La extracción y el indexado se incorporan en fases
+In phase 3, `COMPLETED` indicates that the worker verified the size and the SHA-256.
+from the original and classified its type of pipeline. The resource remains in `STORED`.
+The retry maintains the state `PROCESSING` and records the stage.
+`retry_scheduled`. The relay recovers interrupted attempts when expires
+reservation of the worker and returns to publish old deliveries without consuming. Extraction and indexing are incorporated in phases.
 posteriores.
 
-### 12.4 Procesamiento documental y recuperación
+### 12.4 Document processing and recovery
 
-El original se conserva en `raw`. El worker Go reserva el trabajo con un
-ETag y renueva su reserva en Table Storage. El consumidor también renueva
-el bloqueo del mensaje en Service Bus cuando una etapa tarda más de lo
-habitual. Cada etapa registra un nombre y un progreso. La API expone
-`error_stage` y `error_code` en las consultas de trabajo.
+The original is preserved in `raw`. The worker Go reserves the work with a
+Etag and renew its reservation in Table Storage. The consumer also renew
+the message is blocked in Service Bus when a stage takes longer than
+habitual. Each stage records a name and progress. The API exposes
+`error_stage` and `error_code` in work queries.
 
-Go transmite el original al extractor Python por HTTP interno. El extractor
-comprueba su SHA-256 antes de procesarlo. Docling 2.81.0 extrae PDF, DOCX y
-PPTX. Tesseract hace OCR de PDF en castellano e inglés. openpyxl conserva
-las referencias de hoja y celdas en XLSX, y el lector de CSV conserva la fila.
-El extractor pone límites al tamaño, páginas, celdas y fragmentos. Los
-metadatos asociados dependen del formato.
+Go transmit the original to the Python extractor via internal HTTP. The extractor
+Check your SHA-256 before processing it. Docling 2.81.0 extracts PDF, DOCX and
+PPTX. Tesseract performs OCR on PDF in Spanish and English. openpyxl preserves
+the cell references in XLSX and the CSV reader preserves the row.
+The extractor sets limits on size, pages, cells and fragments. The
+associated metadata depends on the format.
 
-La extracción se guarda como `fragments.json` en `derived`, bajo una ruta
-ligada al recurso, el SHA-256 del original y la versión de extracción. Los
-embeddings se escriben en lotes de hasta ocho, también en `derived`, bajo
-la revisión del modelo. Los checkpoints se escriben sin sobrescribir y se
-validan al leerlos. Si hay dos escritores concurrentes, se reutiliza el
-checkpoint que se guardó primero.
+The extraction is saved as `fragments.json` in `derived`, under a path
+bound to the resource, the SHA-256 of the original and the extraction version. The
+embeddings are written in batches of up to eight, also in `derived`, under
+the review of the model. The checkpoints are written without overwriting and are
+validate when reading them. If there are two concurrent writers, it is reused.
+checkpoint that was saved first.
 
-La fase 4 usa BGE-M3 en modo denso de 1024 dimensiones. El entorno local usa
-Text Embeddings Inference 1.9 en NVIDIA y CPU, e Infinity con PyTorch ROCm
-en AMD. Los motores solicitan la revisión
-`5617a9f61b028005a4858fdac845db406aefb181` y aplican pooling CLS. Go usa el contrato
-`/v1/embeddings` para los fragmentos y consultas. La misma integración admite
-un despliegue de vLLM que exponga ese contrato con los mismos pesos y pooling.
+Phase 4 uses 1024-dimensional dense BGE-M3 embeddings. The local environment
+uses Text Embeddings Inference 1.9 on NVIDIA and CPU, and Infinity with PyTorch
+ROCm on AMD. The engines request revision
+`5617a9f61b028005a4858fdac845db406aefb181` and apply CLS pooling. Go uses
+`/v1/embeddings` for fragments and queries. The same integration supports vLLM
+when it exposes that contract with the same weights and pooling.
 
-Qdrant recibe upserts con identificadores deterministas por tenant, recurso,
-versión de índice y posición del fragmento. Una escritura interrumpida puede
-repetirse con los vectores persistidos. Tras subir todos los lotes, el worker
-entra en la etapa de publicación mediante un ETag y marca el recurso
-`PROCESSED` con su versión de índice. La búsqueda filtra por tenant y versión
-y comprueba que el recurso haya quedado publicado. La etapa de publicación
-cierra la ventana de cancelación para evitar resultados de un trabajo
-cancelado. Un trabajo que ya estaba completado en fase 3 puede indexarse con
+Qdrant uses deterministic point IDs derived from tenant, resource, index version
+and fragment position. The worker can retry an interrupted write using the
+persisted vectors. Once all batches are uploaded, it enters the publishing stage
+using an ETag and marks the resource `PROCESSED` with its index version. Search
+filters by tenant and version and checks that the resource was published.
+The publishing stage closes the cancellation window to prevent publication from
+a cancelled job. Jobs completed in Phase 3 can be indexed through
 `POST /v1/resources/{id}/index`.
 
-Los fallos transitorios usan el outbox para reintentar tras 5 y 10 segundos.
-Un documento inválido termina directamente en `FAILED`. Un fallo persistente
-termina en el tercer intento. El motivo se conserva en Azure Table y se
-envía a la DLQ. El relay recupera intentos abandonados cuando caduca la
-reserva. Los checkpoints sobreviven al reinicio del worker si Blob sigue
-disponible.
+The outbox retries transient failures after 5 and 10 seconds. An invalid document
+goes directly to `FAILED`. A persistent failure ends on the third attempt. The
+failure reason is stored in Azure Table Storage and sent to the dead-letter queue.
+The relay recovers abandoned attempts when their reservation expires.
+Checkpoints survive worker restarts while Blob Storage remains available.
 
-#### Archivos de la fase 4
+#### Files of phase 4
 
-| Archivo | Función |
+| File | Function |
 |---|---|
-| `workers/media/server.py` | Servicio HTTP privado. Recibe el original, limita su tamaño, comprueba el SHA-256 y clasifica errores del extractor. |
-| `workers/media/documents.py` | Selección del extractor, OCR, fragmentación y referencias a páginas, secciones, hojas y celdas. |
-| `workers/media/requirements.txt` | Versiones de las dependencias de extracción usadas por el contenedor. |
-| `workers/media/test_documents.py` | Pruebas de procedencia entre páginas, celdas de CSV y documentos vacíos. |
-| `deploy/docker/media.Dockerfile` | Imagen Python de CPU con PyTorch, dependencias de Docling y los idiomas de Tesseract. |
-| `deploy/compose/compose.documents.yaml` | Activa el flujo documental y despliega el extractor, TEI y sus volúmenes de modelos. |
-| `deploy/compose/compose.documents.gpu.yaml` | Da acceso a TEI a la GPU NVIDIA seleccionada. |
-| `deploy/compose/compose.documents.amd.yaml` | Configura Infinity con PyTorch ROCm y da acceso al dispositivo de cómputo y al nodo gráfico de la GPU AMD. |
-| `deploy/docker/embeddings-amd.Dockerfile` | Instala Infinity y los paquetes de PyTorch ROCm de la arquitectura AMD detectada. |
-| `deploy/docker/start-rocm-embeddings.sh` | Ejecuta una operación real con ROCm antes de iniciar Infinity. |
-| `deploy/scripts/start-documents.sh` | Detecta las GPU desde Docker, espera a que el modelo esté sano y aplica la alternativa de CPU en modo automático. |
-| `Makefile` | Comandos para construir, arrancar, consultar y detener la pila documental. |
-| `internal/processing/clients.go` | Clientes del extractor y de `/v1/embeddings`, con validación de forma y dimensión de vectores. |
-| `internal/processing/configuration.go` | Conecta los adaptadores de almacenamiento e inferencia a partir de la configuración Go. |
-| `internal/processing/pipeline.go` | Checkpoints, llamadas al modelo por lotes, upserts deterministas y publicación del recurso. |
-| `internal/processing/search.go` | Recuperación semántica con filtro de versión y referencias de origen; el aislamiento por tenant lo aplica el envoltorio `TenantStore`. |
-| `internal/processing/pipeline_test.go` | Pruebas de recuperación ante caída del modelo y de Qdrant, visibilidad, cancelación y aislamiento. |
-| `internal/ingestion/ingestion.go` | Selecciona trabajos documentales al subir e incorpora el reindexado de originales existentes. |
-| `internal/ingestion/worker.go` | Enruta el trabajo al flujo correspondiente y recupera entregas e intentos interrumpidos. |
-| `internal/ingestion/index_worker.go` | Controla etapas, progreso, reserva, publicación, cancelación y reintentos documentales. |
-| `internal/platform/servicebus/servicebus.go` | Renueva el bloqueo del mensaje durante el trabajo y aplica su liquidación según el resultado. |
-| `internal/platform/config/config.go` | Valida la activación, URLs, revisión del modelo y dimensión esperada. |
-| `internal/api/resources.go` | Implementa búsqueda y reindexado con validación de peticiones. |
-| `internal/api/router.go`, `router_test.go` | Registra los endpoints y conserva la prueba de ruta pendiente sobre `/v1/queries`. |
-| `internal/api/ingestion.go` | Expone tipo de trabajo, etapa de error y versión de índice. Comparte la validación de idempotencia. |
-| `cmd/api/main.go`, `cmd/api/deps.go` | Conectan la búsqueda con la API y preparan el índice de versión en Qdrant. |
-| `cmd/worker/main.go` | Conecta el flujo documental con el worker Go y su cliente de Qdrant. |
-| `internal/storage/job.go`, `resource.go`, `table/table.go` | Persisten la etapa de error, el inicio de publicación y la versión de índice. Admiten filas de fases anteriores. |
-| `internal/storage/payload.go`, `vectorstore.go`, `tenantstore.go`, `qdrant/qdrant.go` | Añaden versión al payload y paginación a la búsqueda, y definen el puerto vectorial y su envoltorio de aislamiento obligatorio por tenant. |
-| `contracts/openapi/openapi.yaml` | Contrato público de búsqueda, reindexado y campos adicionales. |
-| `README.md`, `docs/ROADMAP.md`, `docs/adr/0003-motores-de-inferencia.md` | Instrucciones de prueba, estado de fases y decisión del motor local de embeddings. |
+| `workers/media/server.py` | Private HTTP service. Receives the original, limits its size, checks the SHA-256, and classifies errors from the extractor. |
+| `workers/media/documents.py` | Selection of extractor, OCR, fragmentation, and references to pages, sections, sheets, and cells. |
+| `workers/media/requirements.txt` | Versions of the extraction dependencies used by the container. |
+| `workers/media/test_documents.py` | Tests of origin between pages, cell blocks and empty documents in CSV files. |
+| `deploy/docker/media.Dockerfile` | Python CPU image with PyTorch, Docling dependencies, and Tesseract languages. |
+| `deploy/compose/compose.documents.yaml` | Activate the document flow and display the extractor, TEI, and its model volumes. |
+| `deploy/compose/compose.documents.gpu.yaml` | Gives TEI access to the selected NVIDIA GPU. |
+| `deploy/compose/compose.documents.amd.yaml` | Configure Infinity with PyTorch ROCm and give access to the computing device and the graph device of the AMD GPU. |
+| `deploy/docker/embeddings-amd.Dockerfile` | Install Infinity and the PyTorch ROCm packages from the detected AMD architecture. |
+| `deploy/docker/start-rocm-embeddings.sh` | Execute a real operation with ROCm before starting Infinity. |
+| `deploy/scripts/start-documents.sh` | Detects GPUs from Docker, waits until the model is healthy, and applies the CPU alternative in automatic mode. |
+| `Makefile` | Commands for building, starting, consulting and stopping the document stack. |
+| `internal/processing/clients.go` | Clients of the extractor and of `/v1/embeddings`, with validation of vector shape and dimensions. |
+| `internal/processing/configuration.go` | Connect the storage and inference adapters from the Go configuration. |
+| `internal/processing/pipeline.go` | Checkpoints, batch calls to the model, deterministic upserts, and resource publication. |
+| `internal/processing/search.go` | Semantic recovery with version filter and source references; the tenant isolation is applied by the wrapper `TenantStore`. |
+| `internal/processing/pipeline_test.go` | Tests for model failure and Qdrant recovery, visibility, cancellation, and isolation. |
+| `internal/ingestion/ingestion.go` | Select documentary works when uploading and include the reindexing of existing originals. |
+| `internal/ingestion/worker.go` | Route the work to the corresponding flow and recover interrupted deliveries and attempts. |
+| `internal/ingestion/index_worker.go` | Controls stages, progress, reservation, publication, cancellation, and document retries. |
+| `internal/platform/servicebus/servicebus.go` | Reapply the message block during work and apply its settlement according to the result. |
+| `internal/platform/config/config.go` | Validate activation, URLs, model review, and expected dimensions. |
+| `internal/api/resources.go` | Implement search and reindexing with request validation. |
+| `internal/api/router.go`, `router_test.go` | Registers the endpoints and keeps the pending route test proof on `/v1/queries`. |
+| `internal/api/ingestion.go` | Explain type of work, error stage, and index version. Share the validation of idempotency. |
+| `cmd/api/main.go`, `cmd/api/deps.go` | Connect the search with the API and prepare the version index in Qdrant. |
+| `cmd/worker/main.go` | Connect the documentary flow with the Go worker and its Qdrant client. |
+| `internal/storage/job.go`, `resource.go`, `table/table.go` | Persisting the error stage, the start of publication, and the index version. They admit previous phase rows. |
+| `internal/storage/payload.go`, `vectorstore.go`, `tenantstore.go`, `qdrant/qdrant.go` | Add version to the payload and pagination to the search, and define the vector port and its mandatory encapsulation wrapper per tenant. |
+| `contracts/openapi/openapi.yaml` | Public search contract, reindexed and additional fields. |
+| `README.md`, `docs/ROADMAP.md`, `docs/adr/0003-inference-engines.md` | Test instructions, phase status, and local embedding engine decision. |
 
-### 12.5 Publicación fiable (outbox)
+### 12.5 Reliable publication (outbox)
 
-Azure Table Storage no ofrece transacciones entre particiones, pero **sí** permite operaciones de lote atómico dentro de una misma partición. Como `PartitionKey = tenant_id`:
+Azure Table Storage does not offer transactions between partitions, but **does** allow atomic operations within the same partition. As `PartitionKey = tenant_id`:
 
-1. Se escribe el job (`QUEUED`) y, en el **mismo lote transaccional de la partición**, una entrada en `outbox`.
-2. Un **relay de publicación** lee `outbox`, publica en Service Bus y marca la entrada como enviada (con ETag).
-3. Si la publicación falla, la entrada permanece y se reintenta: **al menos una vez**, con consumidores idempotentes.
+1. The job (`QUEUED`) is written and, in the same transactional batch of the partition, an entry is made in `outbox`.
+2. A relay of publication reads `outbox`, publishes in Service Bus and marks the entry as sent (with ETag).
+3. If the publication fails, the entry remains and is retried: at least once, with idle consumers.
 
-Esto garantiza que no se pierde un mensaje cuando la escritura del job ha tenido éxito, y que no se publica un mensaje de un job inexistente.
-
----
-
-## 13. Contratos de API iniciales
-
-Endpoints previstos, con su estado real en la implementación. **Los endpoints no implementados responden `501 Not Implemented` con un cuerpo de error explícito: nunca se devuelven datos ficticios.**
-
-| Método | Ruta | Propósito | Estado |
-|---|---|---|---|
-| `GET` | `/health/live` | Sonda de vida del proceso | Implementado |
-| `GET` | `/health/ready` | Sonda de disponibilidad con checks registrados | Implementado |
-| `POST` | `/v1/resources` | Subida de un recurso y creación del trabajo | Implementado |
-| `GET` | `/v1/resources/{id}` | Consulta de metadatos de un recurso | Implementado |
-| `GET` | `/v1/jobs/{id}` | Estado, progreso y errores de un trabajo | Implementado |
-| `POST` | `/v1/jobs/{id}/cancel` | Cancelación de un trabajo | Implementado |
-| `POST` | `/v1/resources/{id}/index` | Indexar un original ya almacenado | Implementado |
-| `POST` | `/v1/search` | Búsqueda semántica directa | Implementado |
-| `POST` | `/v1/queries` | Consulta con Agentic RAG | Implementado |
-
-Convenciones transversales: JSON, `X-Request-ID` de entrada y salida, `tenant_id` obligatorio, errores con el mismo esquema (`code`, `message`, `details`, `request_id`), límites de tamaño de petición y de cuerpo, timeouts explícitos.
+This guarantees that no message is lost when the job writing has succeeded, and that no message is published for an nonexistent job.
 
 ---
 
-## 14. Validación de compatibilidad modelo ↔ motor
+## 13. Initial API contracts
 
-Validación realizada contra la documentación oficial de cada motor. Las **versiones concretas** de pesos y motores se fijan y verifican al desplegar, y quedan registradas en `docs/ROADMAP.md`.
+Expected endpoints, with their actual state in implementation. **The non-implemented endpoints respond `501 Not Implemented` with an explicit error body: never return fake data.**
 
-| Modelo | Motor propuesto | Compatibilidad | Observaciones verificadas |
+| Method | Path | Purpose | Status |
 |---|---|---|---|
-| **Cosmos-Embed1** | NVIDIA NIM | ✅ Confirmada | NIM específico (`nvidia/cosmos-embed1`); HTTP/REST compatible con Embeddings de OpenAI; `request_type` = `query`/`bulk_text`/`bulk_video` (hasta 64 ítems por petición en vídeo); requiere GPU NVIDIA (A100/H100/L40S/L4/H20/L20); ~40 GB de VRAM recomendado |
-| **Faster-Whisper** | Python + CTranslate2 | ✅ Confirmada | Reimplementación de Whisper sobre CTranslate2; carga por tamaño (`large-v3`, `distil-large-v3`); convierte modelos Whisper propios. **No expone API REST por sí sola** → se integra mediante worker Python o servidor de transcripción compatible (ver `inference/whisper/`) |
-| **BGE-M3** | TEI e Infinity con ROCm en local, vLLM / FlagEmbedding como alternativas de despliegue | ✅ Salida densa validada en CPU y AMD Radeon RX 9060 XT | La fase 4 usa `/v1/embeddings` y 1024 dimensiones. Las salidas dispersas y multivector requieren configurar y validar el motor correspondiente. |
-| **Qwen3-VL** | vLLM | ✅ Confirmada | Soportado (`vllm serve Qwen/Qwen3-VL-8B-Instruct`, también 32B); requiere `--max_model_len` ajustado al presupuesto de VRAM |
-| **Qwen3** | vLLM | ✅ Confirmada | Soportado (`vllm serve Qwen/Qwen3-32B`, `--tensor-parallel-size`); variantes MoE y cuantizadas FP8 validadas. Qwen3-32B en BF16 ≈ 73 GB → GPU de 80 GB o tensor-parallel |
-| **BGE Reranker v2 M3** | FlagEmbedding / vLLM | ✅ Confirmada | Cross-encoder XLM-RoBERTa, 0,6 B, Apache-2.0; FlagEmbedding con `FlagReranker`; vLLM con tarea `score`. Viable en CPU a baja carga |
+| `GET` | `/health/live` | Life process probe | Implementado |
+| `GET` | `/health/ready` | Availability check with registered checks | Implementado |
+| `POST` | `/v1/resources` | Increase of a resource and creation of work | Implementado |
+| `GET` | `/v1/resources/{id}` | Metadata query of a resource | Implementado |
+| `GET` | `/v1/jobs/{id}` | State, progress and errors of a work | Implementado |
+| `POST` | `/v1/jobs/{id}/cancel` | Cancellation of a job | Implementado |
+| `POST` | `/v1/resources/{id}/index` | Index an original file already in storage | Implemented |
+| `POST` | `/v1/search` | Direct semantic search | Implementado |
+| `POST` | `/v1/queries` | Query with Agentic RAG | Implementado |
+
+Cross-references: JSON, `X-Request-ID` input and output, `tenant_id` required, errors with the same schema (`code`, `message`, `details`, `request_id`), request and body size limits, explicit timeouts.
+
+---
+
+## 14. Model and engine compatibility
+
+Validation performed against the official documentation of each engine. The specific versions of weights and engines are fixed and verified when deployed, and are recorded in `docs/ROADMAP.md`.
+
+| Model | Proposed engine | Compatibility | Verified observations |
+|---|---|---|---|
+| **Cosmos-Embed1** | NVIDIA NIM | ✅ Confirmada | Specific NIM (`nvidia/cosmos-embed1`); HTTP/REST compatible with OpenAI Embeddings; `request_type` = `query`/`bulk_text`/`bulk_video` (up to 64 items per video request); requires NVIDIA GPU (A100/H100/L40S/L4/H20/L20); ~40 GB of VRAM recommended |
+| **Faster-Whisper** | Python + CTranslate2 | ✅ Confirmada | Reimplementation of Whisper on CTranslate2; size-based loading (`large-v3`, `distil-large-v3`); converts custom Whisper models. **Does not expose REST API by itself** → integrates via Python worker or compatible transcription server (see `inference/whisper/`). |
+| **BGE-M3** | TEI and Infinity with ROCm in local, vLLM / FlagEmbedding as deployment alternatives | ✅ Dense output validated in CPU and AMD Radeon RX  9060  XT | Phase 4 uses `/v1/embeddings` and 1024 dimensions. Dispersed and multi-vector outputs require configuring and validating the corresponding engine. |
+| **Qwen3-VL** | vLLM | ✅ Confirmada | Supported (`vllm serve Qwen/Qwen3-VL-8B-Instruct`, also 32B); requires `--max_model_len` adjusted to VRAM budget |
+| **Qwen3** | vLLM | ✅ Confirmada | Supported (`vllm serve Qwen/Qwen3-32B`, `--tensor-parallel-size`); variants MoE and quantized FP8 validated. Qwen3-32B in BF16 ≈ 73 GB → GPU of 80 GB or tensor-parallel |
+| **BGE Reranker v2 M3** | FlagEmbedding / vLLM | ✅ Confirmed | XLM-RoBERTa cross-encoder, 0.6B parameters, Apache-2.0. FlagEmbedding uses `FlagReranker`; vLLM uses the `score` task. CPU is viable under light load. |
 
 **Conclusiones**
 
-- Los seis motores cubren los seis modelos: **no se desarrollan servidores Python de inferencia propios**.
-- **Excepción acotada:** faster-whisper se integra como contenedor/worker de inferencia porque la librería no expone API REST.
-- vLLM es motor común de tres modelos (Qwen3, Qwen3-VL, BGE-M3) y candidato para el cuarto (reranker), lo que reduce la superficie operativa.
-- Los modelos se mantienen **desacoplados de la lógica de negocio** mediante adaptadores e interfaces.
-- **Compatibilidad Qdrant:** mantener el cliente a una versión menor o igual que el servidor (`go-client v1.20.2` ↔ Qdrant 1.20.x).
-- Pendiente: validar **licencias**, endpoints, formatos de entrada/salida y requisitos de hardware definitivos con las revisiones concretas elegidas.
+- The selected engines cover all six models. The project does not build custom Python inference servers.
+- **Restricted Exception:** faster-whisper is integrated as an inference container/worker because the library does not expose REST API.
+- vLLM serves Qwen3, Qwen3-VL and BGE-M3 and is a candidate for the reranker. This reduces operational overhead.
+- The models are kept **decoupled from business logic** through adapters and interfaces.
+- Qdrant Compatibility: keep the client to a minor version or lower than the server (`go-client v1.20.2` ↔ Qdrant 1.20.x ).
+- Pending: validate **licenses**, endpoints, input/output formats, and hardware requirements with the specific reviews chosen.
 
 ---
 
-## 15. Seguridad y ENS Alta
+## 15. Security and ENS Alta
 
-El diseño se alinea con el catálogo de medidas del **Anexo II del ENS (RD 311/2022)** asumiendo categoría **ALTA** y sus refuerzos. **No se impone ningún mecanismo de autenticación concreto**: se preparan **puntos de extensión** para integrar los mecanismos que establezca la organización.
+The design follows the catalog in **Annex II of ENS (RD 311/2022)** for the high category and its additional requirements. The organization will select the authentication mechanisms to integrate through the available extension points.
 
-### 15.1 Medidas transversales incluidas desde el principio
+### 15.1 Cross-cutting measures included from the start
 
-| Medida | Implementación en MAR |
+| Measure | Implementation in MAR |
 |---|---|
-| Validación de entradas | Validación de DTO, rutas y parámetros; tipos y tamaños acotados |
-| Gestión segura de configuración | Configuración tipada y validada al arranque; sin secretos en el repositorio; Key Vault en Azure |
-| Aislamiento por tenant | `tenant_id` obligatorio en Blob, Table Storage, Qdrant y mensajes; en Qdrant se impone **por construcción** mediante el puerto `TenantVectorStore` y el envoltorio `TenantStore` (§11.5) |
-| Trazabilidad | Trazabilidad archivo → fragmento → resultado |
-| Logs estructurados | `log/slog` en JSON |
-| Identificadores de correlación | `request_id`, `job_id`, `tenant_id` propagados por contexto |
-| Gestión de errores | Taxonomía única de errores; sin fugas de detalle interno al cliente |
-| Límites | Tamaño máximo de archivo, de cuerpo y de petición; límites de iteraciones, tokens y tiempo del agente |
-| Timeouts | Timeouts explícitos en entrada, inferencia y clientes de almacenamiento |
-| Prevención de exposición de secretos | Redacción en logs; sin credenciales en mensajes ni trazas |
-| Validación de contratos | Contratos versionados validados en CI y en pruebas |
-| Control de acceso a herramientas | Lista blanca; solo Go ejecuta; el modelo solo propone |
+| Input validation | Validation of DTO, routes and parameters; constrained types and sizes |
+| Secure configuration management | Typed and validated configuration at boot; no secrets in the repository; Key Vault in Azure |
+| Tenant isolation | `tenant_id` required in Blob, Table Storage, Qdrant and messages; in Qdrant it is imposed **by construction** through port `TenantVectorStore` and wrapper `TenantStore` (§ 11.5) |
+| Traceability | Traceability file → fragment → result |
+| Structured logging | JSON via `log/slog` |
+| Correlation identifiers | `request_id`, `job_id`, `tenant_id` propagated by context |
+| Error management | Unique error taxonomy; no internal client detail leaks |
+| Limits | Maximum file size, body size, and request size; iteration limits, token limits, and agent time limit |
+| Timeouts | Explicit timeouts in input, inference, and storage clients |
+| Prevention of exposure of secrets | Log entry editing; no credentials in messages nor traces |
+| Contract validation | Versioned contracts validated in CI and in tests |
+| Access control to tools | White list; only Go executes; the model only proposes |
 
-### 15.2 Contenido no confiable
+### 15.2 Untrusted content
 
-Los datos procedentes de documentos, imágenes, audios y transcripciones se tratan como **contenido no confiable**, con especial atención a **prompt injection**: el contenido recuperado se delimita y se marca como datos, nunca como instrucciones; las herramientas se autorizan por lista blanca independientemente de lo que el modelo solicite; y la validación de parámetros es estricta.
+Treat documents, images, audio and transcripts as **untrusted content**. Mark retrieved content as data and keep it separate from instructions. Only allowlisted tools can run, and Go validates parameters regardless of what the model requests.
 
-### 15.3 Cifrado, red y continuidad
+### 15.3 Encryption, network and continuity
 
-TLS en todo el tránsito; cifrado en reposo en Blob, Table Storage, Qdrant y colas; claves en Key Vault; **servicios de inferencia no expuestos públicamente** en producción (red privada y endpoints privados); copias de seguridad de Qdrant y Blob con RPO/RTO definidos; alertas en Azure Monitor.
+Production requirements include TLS in transit, encryption at rest for Blob Storage, Table Storage, Qdrant and queues, keys in Key Vault, and private networking and endpoints for inference. They also include Qdrant and Blob backups with defined RPO/RTO and Azure Monitor alerts.
 
-### 15.4 Declaración de estado
+### 15.4 Compliance status
 
-**No se presenta el cumplimiento de ENS Alta como certificado ni completado.** Las medidas se irán implementando y validando por fases, y el estado se reflejará en `docs/ROADMAP.md` y en los ADR correspondientes.
+**ENS Alta compliance is neither certified nor complete.** The measures will be implemented and validated in phases. Status is tracked in `docs/ROADMAP.md` and the relevant ADRs.
 
 ---
 
-## 16. Cuestiones abiertas
+## 16. Open questions
 
-| # | Cuestión | Impacto |
+| # | Question | Impact |
 |---|---|---|
-| 1 | **Dimensionamiento GPU** (tipo y número de GPU por modelo; vLLM frente a NIM) | Coste, latencia y elección entre Container Apps GPU, VM GPU o AKS |
-| 2 | **Alojamiento de Qdrant** (auto-gestionado en AKS frente a servicio gestionado) | Operación, copias de seguridad y ENS |
-| 3 | **Versiones exactas de modelos, motores y licencias** | Debe fijarse y validarse antes de desplegar inferencia |
-| 4 | **Salidas de BGE-M3 disponibles según motor** (denso/sparse/multivector) | Configuración de la colección `text_embeddings` |
-| 5 | **Dimensión de los vectores de Cosmos-Embed1** por variante | Configuración de `visual_embeddings` |
-| 6 | **Política de autenticación y autorización** | Pendiente de requisitos corporativos ENS Alta |
-| 7 | **Estrategia de fragmentación** (tamaño de chunk, solape) | Calidad del RAG |
-| 8 | **Presupuesto del agente** (iteraciones, llamadas, tokens, tiempo) | Coste y latencia |
-| 9 | **Azure Table Storage frente a alternativas** para estado de jobs | Es una propuesta inicial; se reevaluará si aparecen necesidades transaccionales complejas |
-| 10 | **Comportamiento del emulador de Service Bus** local | Alcance del entorno de desarrollo |
+| 1 | GPU sizing (type and number of GPUs per model; vLLM versus NIM) | Cost, latency, and choice between Container Apps GPU, VM GPU, or AKS |
+| 2 | Qdrant hosting (self-managed on AKS or managed service) | Operation, backups and ENS |
+| 3 | Exact versions of models, engines and licenses | Must be fixed and validated before deploying inference |
+| 4 | Available BGE-M3 outputs according to engine (dense/sparse/multivector) | Collection configuration `text_embeddings` |
+| 5 | Vector dimension of Cosmos-Embed1 variant | Configuration of `visual_embeddings` |
+| 6 | Authentication and Authorization Policy | Pending corporate ENS Alta requirements |
+| 7 | Fragmentation Strategy (chunk size, overlap) | Quality of RAG |
+| 8 | Agent budget (iterations, calls, tokens, time) | Cost and latency |
+| 9 | Azure Table Storage versus alternatives for job state | It is an initial proposal; it will be reassessed if complex transactional needs arise. |
+| 10 | Local Service Bus emulator behavior | Scope of development environment |
 
 ---
 
-## 17. Referencias
+## 17. References
 
-- NVIDIA NIM — Cosmos Embed1: introducción, referencia de API y rendimiento.
-- NVIDIA Tao Toolkit — Cosmos-Embed1 (requisitos de hardware).
+- NVIDIA NIM - Cosmos Embed1: introduction, reference of API and performance.
+- NVIDIA Tao Toolkit - Cosmos-Embed1 (hardware requirements).
 - SYSTRAN / OpenNMT — faster-whisper y CTranslate2.
-- vLLM — modelos soportados, modelos de *pooling* (`embed`) y *scoring* (`rerank`).
-- BAAI — FlagEmbedding, BGE-M3 y familia BGE Reranker v2.
-- Qdrant — documentación de actualizaciones y compatibilidad de SDK.
-- Docling — formatos soportados y conversión de documentos.
+- vLLM - supported models, pooling models (`embed`) and scoring models (`rerank`).
+- BAAI — FlagEmbedding, BGE-M3 and the BGE Reranker v2 family.
+- Qdrant - documentation of updates and compatibility of SDK.
+- Docling - supported formats and document conversion.
 - Microsoft Learn — Azure Container Apps (GPU serverless), Blob Storage, Table Storage, Service Bus, Monitor y Azurite.
-- CCN-CERT — Esquema Nacional de Seguridad (RD 311/2022), Anexo II y guías de aplicación.
+- CCN-CERT – National Security Scheme (RD 311/2022), Appendix II and application guides.

@@ -44,6 +44,7 @@ func TestQueryRanksEvidenceAndAnswersWithVerifiedSource(t *testing.T) {
 			t.Errorf("unexpected query %q", query)
 		}
 		return []processing.Result{
+			{ResourceID: "8a6c76dd-ffa4-49c4-a856-a90d91375904", FileName: "other.pdf", FragmentID: "outside", Text: "The daily rate is 90 euros."},
 			{ResourceID: id, FileName: "dietas.pdf", FragmentID: "primero", Page: 3, Text: "Las dietas se registran."},
 			{ResourceID: id, FileName: "dietas.pdf", FragmentID: "segundo", Page: 6, Text: fragmentText},
 		}, nil
@@ -100,7 +101,9 @@ func TestQueryRanksEvidenceAndAnswersWithVerifiedSource(t *testing.T) {
 				}
 				result.Content = `{"reason":"El fragmento da el importe pedido.","supported":true}`
 			case 4:
-				if len(body.Tools) != 0 || len(body.Messages) != 3 || !strings.Contains(body.Messages[2].Content, fragmentText) ||
+				if len(body.Tools) != 0 || len(body.Messages) != 3 ||
+					!strings.Contains(body.Messages[0].Content, "language of the user's question") ||
+					!strings.Contains(body.Messages[2].Content, fragmentText) ||
 					strings.Contains(body.Messages[2].Content, "Las dietas se registran.") {
 					t.Errorf("only verified citations should reach the writing stage: %+v", body)
 				}
@@ -140,7 +143,7 @@ func TestQueryRanksEvidenceAndAnswersWithVerifiedSource(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Status != "answered" || result.Answer != expectedAnswer || len(result.Sources) != 1 || result.Sources[0].Page != 6 ||
+	if result.Status != "answered" || result.Answer != expectedAnswer || len(result.Sources) != 1 || result.Sources[0].ResourceID != resource || result.Sources[0].Page != 6 ||
 		result.Sources[0].FragmentID != "segundo" || searches != 2 || ranks != 2 || turns != 5 {
 		t.Fatalf("unexpected response or calls: %+v (searches %d, rerank %d, turns %d)", result, searches, ranks, turns)
 	}

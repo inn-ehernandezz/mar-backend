@@ -331,7 +331,7 @@ Repeat the job request until it reaches `COMPLETED` with
 
 ```bash
 query=$(jq -nc --arg id "$RESOURCE_ID" \
-  '{query:"¿Cuánto me pagan por comer durante un viaje?",limit:5,resource_id:$id}')
+  '{query:"What is the daily travel meal allowance?",limit:5,resource_id:$id}')
 curl -fsS -H "X-Tenant-ID: $TENANT" -H 'Content-Type: application/json' \
   -d "$query" "$BASE/v1/search" | jq .
 ```
@@ -534,6 +534,25 @@ request allows up to two tool calls during evidence retrieval. MAR checks
 each selected quotation against the indexed text and verifies whether the
 quotations answer the exact question before asking Qwen3 to write a response.
 
+To replay a document's `results.csv` against an indexed resource and capture
+the evidence returned by the API, use:
+
+```bash
+python3 deploy/scripts/evaluate-queries.py --base-url "$BASE" --tenant "$TENANT" \
+  --resource-id "$RESOURCE_ID" path/to/results.csv path/to/review.csv
+```
+
+The review CSV uses English headers and accepts both English and legacy Spanish input headers.
+It records the API status, request ID, latency and cited passages
+with their available page or time range. It classifies abstentions using
+`Not stated` or `No consta` in the expected answer. Review accuracy against the expected
+answer and mark it as correct, partial or incorrect. Review citation support
+against the quoted evidence and mark it as supported, insufficient or
+contradicted. Correct abstentions have no citation to review. A missed answer
+with known reference data warrants checking the original source and the
+retrieved evidence before assigning a cause. Keep review exports local
+because they may contain document text.
+
 Follow the [quick start](#quick-start-for-document-queries) to configure the
 emulator and run an upload through the full query stack.
 
@@ -545,10 +564,24 @@ inherits `MAR_PROCESSING_ACCELERATOR`, which defaults to `gpu`.
 The first startup downloads model weights. The model servers are reachable
 only on the Compose network.
 
-The response includes `status`, `answer` and `sources`. Ask for a detail that
-is absent from the document to check the `insufficient_evidence` response
-with an empty source list. Omit `resource_id` to query across the tenant's
-indexed documents and transcripts.
+The response includes `status`, `answer` and `sources`. Answers use the language
+of the user’s question, regardless of the source language. Citations retain
+the original evidence. API status messages and logs use English. Ask for an absent detail
+to check the `insufficient_evidence` response with an empty source list. Omit
+`resource_id` to query across the tenant's indexed documents and transcripts.
+
+With an explicit `resource_id`, MAR can compute supported sales CSV metrics
+from the original table. It scans every record within the CSV query limits
+(2 MiB, 10,000 rows and 64 columns) and cites the range used. Supported
+operations include counts, sums, means, percentages and rankings by group.
+Revenue applies the recorded discounts. Estimated margin subtracts the
+recorded unit costs. Ties are preserved and decimal calculations use exact
+arithmetic before rounding the displayed result.
+
+For recognized annual revenue, direct cost and top-quarter questions, MAR
+can also use a complete quarterly breakdown in an indexed report. It requires
+one value per quarter and cites the supporting fragments. It does not use a
+budget or a future target as an actual result.
 
 Run `make queries-ps` to see model health and `make documents-logs` to see
 API, worker, extractor and BGE-M3 logs. For the broker and the query models,
@@ -580,12 +613,15 @@ Start the stack with `make up-queries`. Upload an audio file on its own
 (for example WAV, MP3, M4A, FLAC or Ogg) or a video with speech (for example
 MP4, WebM or MOV) using the same resource endpoint as for documents. The
 worker decodes the first audio track with FFmpeg and runs multilingual
-Whisper Small on GPU by default. The NVIDIA image uses faster-whisper with
+Whisper Large V3 Turbo on GPU by default. The NVIDIA image uses faster-whisper with
 CUDA. The AMD image uses Transformers with PyTorch ROCm. The media service
 logs the selected Whisper device. On AMD, an unsupported MIOpen convolution
 retries transcription with Faster-Whisper on CPU. Pinned Whisper weights are downloaded into
 the persistent model cache at GPU startup or on the first CPU transcription
-when a CPU mode was selected explicitly.
+when a CPU mode was selected explicitly. The larger model uses more memory
+and may take longer to transcribe. Reindex existing audio or video to run the
+new model over the original file. Existing transcripts remain available for
+search before reindexing.
 
 ```bash
 BASE=http://localhost:8080
@@ -602,7 +638,7 @@ Repeat the job request until the job is `COMPLETED` with stage
 
 ```bash
 question=$(jq -nc --arg id "$RESOURCE_ID" \
-  '{query:"¿Cuál es el plazo de entrega?",resource_id:$id}')
+  '{query:"What is the delivery deadline?",resource_id:$id}')
 curl -fsS -H "X-Tenant-ID: $TENANT" -H 'Content-Type: application/json' \
   -d "$question" "$BASE/v1/queries" | jq .
 ```
@@ -617,7 +653,7 @@ multiple segments. The citation interval covers the passages used, and MAR
 checks that the answer addresses the question and is supported by its sources.
 Previously indexed transcripts can use this context from their saved fragments.
 
-The default upload limit is 100 MiB for the multipart request. The media timeline is limited to 30 minutes. With the vision service enabled, FFmpeg samples up to eight regularly spaced frames and up to four additional frames at scene changes. Qwen3-VL describes those frames. For questions about a change, MAR can compare sampled states and cite each playback time. When a question about a specific video gives a time such as `00:01.800`, MAR opens the original and checks a frame at that time. If indexed evidence is insufficient, it can also inspect up to four additional frames. Citations distinguish `Lo que se oye` from `Lo que se ve` and use the original playback time. Silent videos can be indexed through their frames. Audio without speech fails with `no_speech_detected`. Previously uploaded media can be reindexed with
+The default upload limit is 100 MiB for the multipart request. The media timeline is limited to 30 minutes. With the vision service enabled, FFmpeg samples up to eight regularly spaced frames and up to four additional frames at scene changes. Qwen3-VL describes those frames. For questions about a change, MAR can compare sampled states and cite each playback time. When a question about a specific video gives a time such as `00:01.800`, MAR opens the original and checks a frame at that time. If indexed evidence is insufficient, it can also inspect up to four additional frames. Citations distinguish `Video transcript` from `Video frame` and use the original playback time. Silent videos can be indexed through their frames. Audio without speech fails with `no_speech_detected`. Previously uploaded media can be reindexed with
 `POST /v1/resources/{id}/index` using its existing resource ID.
 
 ## Multimodal retrieval
@@ -648,9 +684,20 @@ Tesseract OCR for visible text and Qwen3-VL to describe objects, colors and thei
 selected by the existing startup script. Images can have up to 32 megapixels.
 
 Send a question to `POST /v1/queries` with the photo's `resource_id`.
-For example, ask «¿Qué dice el cartel?» or «¿De qué color es el círculo
-junto al cartel?». Search hits and citations identify the original resource
+For example, ask “What does the sign say?” or “What color is the circle
+next to the sign?” Search hits and citations identify the original resource
 and label the text as visible text or an image description. Use
 `POST /v1/resources/{id}/index` to process an existing JPEG or PNG.
-For location and count questions, queries require a description that supports
-the requested location or count. Reindex a photo to refresh its OCR fragments.
+For a simple count, the query localizes separate visible instances of the
+requested object. For a color question, it measures the dominant color inside
+the localized object. If a sign has legible text, OCR on the same crop can
+identify the sign in the citation. Reindex a photo to refresh its indexed OCR
+fragments.
+
+Queries log a `query completed` event with the request ID, result status,
+total `duration_ms` and the stages measured in `stages_ms`. Repeated calls
+to the same stage are summed. The event records timing and status without
+the question, answer or sources. A two-frame video comparison can send both
+images in one vision request and still cites their individual timestamps.
+For supported shape comparisons, the answer uses the localized shape,
+color and position of each frame directly.

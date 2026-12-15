@@ -7,11 +7,10 @@ description: Language policy for MAR Backend source, comments, logs, errors, doc
 
 - Source code identifiers, comments, internal logs and internal errors:
   **English**.
-- New technical documentation: **English**.
-- Existing Spanish documents (`docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, ADRs):
-  keep Spanish consistency unless a deliberate full translation is approved.
-- Preserve **functional Spanish** where it is part of product behaviour: RAG
-  prompts in `internal/rag/*.go` and user-facing answers.
+- Project and technical documentation: **English**.
+- Write internal prompts, tool messages and fixed operational messages in
+  English. Answer in the language of the user’s question and preserve the original wording
+  of extracted text and quotations.
 - Do not translate functional protocol values: JSON keys, enum values, header
   names and schema field names (for example `tenant_id`, `X-Tenant-ID`,
   `schema_version`). Translating them breaks compatibility.

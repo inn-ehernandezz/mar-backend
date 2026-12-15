@@ -15,7 +15,7 @@ from threading import BoundedSemaphore
 from zipfile import BadZipFile
 
 from documents import FORMATS, Rejected, extract
-from images import FORMATS as IMAGE_FORMATS, REGIONS, VISION_URL, extract_image, inspect_image, prepare_images
+from images import FORMATS as IMAGE_FORMATS, REGIONS, VISION_URL, extract_image, inspect_photo, prepare_images
 from video import extract_video, inspect_video
 import visual_embeddings
 from transcription import prepare_transcription, transcribe
@@ -67,9 +67,15 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 question = base64.b64decode(self.headers.get("X-Image-Question", ""), validate=True).decode()
                 value = self.headers.get("X-Video-Time", "")
-                target = float(value) if value else None
-                if target is not None and (not math.isfinite(target) or target < 0):
-                    raise ValueError("invalid timestamp")
+                targets = []
+                values = value.split(",") if value else []
+                if len(values) > 2:
+                    raise ValueError("too many video targets")
+                for item in values:
+                    target = item if item in {"first", "second", "last"} else float(item)
+                    if isinstance(target, float) and (not math.isfinite(target) or target < 0):
+                        raise ValueError("invalid timestamp")
+                    targets.append(target)
                 context = base64.b64decode(self.headers.get("X-Image-Context", ""), validate=True).decode()
             except ValueError:
                 self.reply(422, {"code": "invalid_image_question"})
@@ -93,9 +99,9 @@ class Handler(BaseHTTPRequestHandler):
                     extractor = extract_video if VISION_URL and content_type.startswith("video/") else transcribe
                     result = extractor(path, Path(tmp) / "audio.wav")
                 elif self.path == "/inspect-video":
-                    result = inspect_video(path, question, target)
+                    result = inspect_video(path, question, targets)
                 elif self.path == "/inspect-image":
-                    self.reply(200, inspect_image(path, content_type, question, region, context))
+                    self.reply(200, inspect_photo(path, content_type, question, region, context))
                     return
                 elif kind == "image":
                     result = extract_image(path, content_type)

@@ -84,7 +84,7 @@ func (s *TenantStore) Close() error { return s.inner.Close() }
 // refuses identifiers already owned by another tenant, so a buggy or malicious
 // caller cannot overwrite another tenant's data.
 func (s *TenantStore) Upsert(ctx context.Context, tenantID, collection string, points []VectorPoint) error {
-	if err := requireTenant(tenantID); err != nil {
+	if err := ValidateTenantID(tenantID); err != nil {
 		return err
 	}
 	if len(points) == 0 {
@@ -107,7 +107,7 @@ func (s *TenantStore) Upsert(ctx context.Context, tenantID, collection string, p
 // Search restricts the query to the tenant. The caller filter is merged with
 // the mandatory tenant condition, which cannot be overridden.
 func (s *TenantStore) Search(ctx context.Context, tenantID, collection string, query SearchQuery) ([]ScoredPoint, error) {
-	if err := requireTenant(tenantID); err != nil {
+	if err := ValidateTenantID(tenantID); err != nil {
 		return nil, err
 	}
 	query.Filter = scopeFilter(tenantID, query.Filter)
@@ -117,7 +117,7 @@ func (s *TenantStore) Search(ctx context.Context, tenantID, collection string, q
 // Get retrieves the points that belong to the tenant. Points owned by another
 // tenant are not returned, even if their identifier is known.
 func (s *TenantStore) Get(ctx context.Context, tenantID, collection string, ids []string) ([]VectorPoint, error) {
-	if err := requireTenant(tenantID); err != nil {
+	if err := ValidateTenantID(tenantID); err != nil {
 		return nil, err
 	}
 	points, err := s.inner.Get(ctx, collection, ids)
@@ -136,7 +136,7 @@ func (s *TenantStore) Get(ctx context.Context, tenantID, collection string, ids 
 // DeleteByIDs deletes only the given identifiers that belong to the tenant.
 // Another tenant's points can never be removed by guessing their identifier.
 func (s *TenantStore) DeleteByIDs(ctx context.Context, tenantID, collection string, ids []string) error {
-	if err := requireTenant(tenantID); err != nil {
+	if err := ValidateTenantID(tenantID); err != nil {
 		return err
 	}
 	if len(ids) == 0 {
@@ -155,7 +155,7 @@ func (s *TenantStore) DeleteByIDs(ctx context.Context, tenantID, collection stri
 // DeleteByFilter deletes the tenant points matching the filter. The mandatory
 // tenant condition is merged into the filter.
 func (s *TenantStore) DeleteByFilter(ctx context.Context, tenantID, collection string, filter Filter) (uint64, error) {
-	if err := requireTenant(tenantID); err != nil {
+	if err := ValidateTenantID(tenantID); err != nil {
 		return 0, err
 	}
 	scoped := scopeFilter(tenantID, &filter)
@@ -165,7 +165,7 @@ func (s *TenantStore) DeleteByFilter(ctx context.Context, tenantID, collection s
 // Scroll enumerates the tenant points. The mandatory tenant condition is
 // merged into the query filter.
 func (s *TenantStore) Scroll(ctx context.Context, tenantID, collection string, query ScrollQuery) (ScrollResult, error) {
-	if err := requireTenant(tenantID); err != nil {
+	if err := ValidateTenantID(tenantID); err != nil {
 		return ScrollResult{}, err
 	}
 	query.Filter = scopeFilter(tenantID, query.Filter)
@@ -175,7 +175,7 @@ func (s *TenantStore) Scroll(ctx context.Context, tenantID, collection string, q
 // Count counts the tenant points matching the filter. The mandatory tenant
 // condition is merged into the filter.
 func (s *TenantStore) Count(ctx context.Context, tenantID, collection string, filter *Filter) (uint64, error) {
-	if err := requireTenant(tenantID); err != nil {
+	if err := ValidateTenantID(tenantID); err != nil {
 		return 0, err
 	}
 	return s.inner.Count(ctx, collection, scopeFilter(tenantID, filter))
@@ -269,9 +269,8 @@ func pointTenant(point VectorPoint) string {
 	return value
 }
 
-// requireTenant rejects empty or malformed tenants before any operation
-// reaches the vector adapter.
-func requireTenant(tenantID string) error {
+// ValidateTenantID rejects empty or malformed tenant identifiers.
+func ValidateTenantID(tenantID string) error {
 	if !validTenantID(tenantID) {
 		return fmt.Errorf("%w: %q", ErrInvalidTenant, tenantID)
 	}

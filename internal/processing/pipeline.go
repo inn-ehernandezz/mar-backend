@@ -17,26 +17,26 @@ import (
 
 const documentVersion = "document-v1"
 const csvDocumentVersion = "document-csv-v2"
-const transcriptVersion = "transcript-v1"
+const transcriptVersion = "transcript-v2"
 const imageVersion = "image-v3"
-const videoVersion = "video-v2"
-const previousVideoVersion = "video-v1"
+const videoVersion = "video-v3"
 const visualImageVersion = "image-v4-siglip"
-const visualVideoVersion = "video-v3-siglip"
+const visualVideoVersion = "video-v4-siglip"
 const batchSize = 8
 const maxFragments = 3000
 const checkpointLimit = 24 << 20
 
 type Fragment struct {
-	VisualVector []float32 `json:"visual_vector,omitempty"`
-	Text         string    `json:"text"`
-	Page         int       `json:"page,omitempty"`
-	Pages        []int     `json:"pages,omitempty"`
-	Section      string    `json:"section,omitempty"`
-	Sheet        string    `json:"sheet,omitempty"`
-	Cells        string    `json:"cells,omitempty"`
-	StartMS      *int64    `json:"start_ms,omitempty"`
-	EndMS        *int64    `json:"end_ms,omitempty"`
+	FigureObservation bool      `json:"figure_observation,omitempty"`
+	VisualVector      []float32 `json:"visual_vector,omitempty"`
+	Text              string    `json:"text"`
+	Page              int       `json:"page,omitempty"`
+	Pages             []int     `json:"pages,omitempty"`
+	Section           string    `json:"section,omitempty"`
+	Sheet             string    `json:"sheet,omitempty"`
+	Cells             string    `json:"cells,omitempty"`
+	StartMS           *int64    `json:"start_ms,omitempty"`
+	EndMS             *int64    `json:"end_ms,omitempty"`
 }
 
 type Failure struct {

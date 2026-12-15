@@ -92,6 +92,7 @@ func run() error {
 		}
 		queries = &rag.Service{
 			Search: processing.ContextSearch{Pipeline: service.Processing},
+			Tables: service.Processing,
 			Chat: rag.HTTPChat{ModelEndpoint: rag.ModelEndpoint{
 				URL: models.Qwen3URL, Model: models.Qwen3Model, APIKey: models.Qwen3APIKey,
 				Client: client, GPU: accelerator.NewGPU(models.Qwen3GPUURL, 2), MaxResponseBytes: models.MaxResponseBytes,

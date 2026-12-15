@@ -46,7 +46,7 @@ def whisper():
     from faster_whisper import WhisperModel
     from faster_whisper.utils import download_model
 
-    path = download_model("small", revision="536b0662742c02347bc0e980a01041f333bce120")
+    path = download_model("dropbox-dash/faster-whisper-large-v3-turbo", revision="0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf")
     if DEVICE == "cuda":
         return WhisperModel(path, device="cuda", compute_type="float16")
     return WhisperModel(path, device="cpu", compute_type="int8", cpu_threads=4)
@@ -57,8 +57,8 @@ def rocm_whisper():
     import torch
     from transformers import AutoProcessor, WhisperForConditionalGeneration, pipeline
 
-    model_id = "openai/whisper-small"
-    revision = "973afd24965f72e36ca33b3055d56a652f456b4d"
+    model_id = "openai/whisper-large-v3-turbo"
+    revision = "41f01f3fe87f28c78e2fbf8b568835947dd65ed9"
     processor = AutoProcessor.from_pretrained(model_id, revision=revision)
     model = WhisperForConditionalGeneration.from_pretrained(
         model_id, revision=revision, use_safetensors=True, dtype=torch.float16,
@@ -78,7 +78,7 @@ def rocm_segments(samples):
         offset = start / SAMPLE_RATE
         duration = (end - start) / SAMPLE_RATE
         result = rocm_whisper()(
-            samples[start:end], return_timestamps=True, generate_kwargs={"task": "transcribe"},
+            samples[start:end], return_timestamps=True, generate_kwargs={"task": "transcribe", "num_beams": 5},
         )
         for chunk in result["chunks"]:
             local_start, local_end = chunk["timestamp"]

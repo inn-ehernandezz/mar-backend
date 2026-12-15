@@ -75,7 +75,7 @@ func (g *GPU) Do(client *http.Client, request *http.Request, path string) (*http
 		return nil, err
 	}
 	g.retryAt.Store(time.Now().Add(gpuRecoveryDelay).UnixNano())
-	slog.WarnContext(request.Context(), "inferencia GPU no disponible, usando CPU", "path", path)
+	slog.WarnContext(request.Context(), "GPU inference unavailable, falling back to CPU", "path", path)
 	return client.Do(request)
 }
 

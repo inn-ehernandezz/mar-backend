@@ -1,6 +1,6 @@
 # MAR Backend instructions
 
-Use English for code, comments, logs, errors and new documentation. Keep existing Spanish documentation and functional Spanish prompts or answers. Do not translate protocol values such as `tenant_id`, `X-Tenant-ID` or `schema_version`.
+Use English for code, comments, logs, errors, prompts, tool messages and project documentation. Answer in the language of the user’s question and preserve extracted text and quotations. Do not translate protocol values such as `tenant_id`, `X-Tenant-ID` or `schema_version`.
 
 ## Invariants
 

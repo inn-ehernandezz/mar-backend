@@ -38,7 +38,7 @@ func (deps RouterDeps) queryDocuments(c *gin.Context) {
 		return
 	}
 
-	ctx := c.Request.Context()
+	ctx := logging.With(c.Request.Context(), deps.Logger)
 	response, err := deps.Queries.Query(ctx, logging.TenantID(ctx), question, strings.ToLower(request.ResourceID))
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):

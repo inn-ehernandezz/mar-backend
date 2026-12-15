@@ -198,13 +198,23 @@
 			"name": "/v1/queries",
 			"request": {
 				"method": "POST",
+				"description": "Query a selected document. Set query_resource_id to the resource_id returned by ingestion and query_tenant_id to the same tenant used for ingestion.",
 				"header": [
 					{
 						"key": "X-Tenant-ID",
-						"value": "demo",
+						"value": "{{query_tenant_id}}",
 						"type": "text"
 					}
 				],
+				"body": {
+					"mode": "raw",
+					"raw": "{\n  \"query\": \"{{document_question}}\",\n  \"resource_id\": \"{{query_resource_id}}\"\n}",
+					"options": {
+						"raw": {
+							"language": "json"
+						}
+					}
+				},
 				"url": {
 					"raw": "http://localhost:18082/v1/queries",
 					"protocol": "http",
@@ -233,7 +243,7 @@
 				],
 				"body": {
 					"mode": "raw",
-					"raw": "{\n  \"query\": \"y los domingos a que hora abre?\",\n  \"limit\": 5,\n  \"resource_id\": \"d14a6e51-1862-5645-a9e2-19179e674951\"\n}",
+					"raw": "{\n  \"query\": \"What time does it open on Sundays?\",\n  \"limit\": 5,\n  \"resource_id\": \"d14a6e51-1862-5645-a9e2-19179e674951\"\n}",
 					"options": {
 						"raw": {
 							"language": "json"

@@ -33,6 +33,70 @@ func TestAnswerRequiresSourcesWithVerifiedQuotes(t *testing.T) {
 	}
 }
 
+func TestGenerateVerifiesAndReturnsOnlySelectedPassage(t *testing.T) {
+	const question = "¿Hay aparcamiento gratuito?"
+	const denial = "El centro no dispone de aparcamiento gratuito."
+	const address = "El centro está en Vigo."
+	for _, tc := range []struct {
+		name, quote, status string
+	}{
+		{"missing mention", address, "insufficient_evidence"},
+		{"explicit denial", denial, "answered"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session := querySession{
+				sources: []Source{{FragmentID: "fragment", Text: address + " " + denial}},
+				service: &Service{Chat: testChat(func(messages []Message, schema json.RawMessage) Message {
+					if string(schema) == answerSchema {
+						return Message{Content: `{"answer":"No hay aparcamiento gratuito.","source_ids":[1]}`}
+					}
+					if string(schema) != verificationSchema || !strings.Contains(messages[0].Content, presenceVerification) {
+						t.Fatalf("unexpected verification request: %s", schema)
+					}
+					var input struct{ Sources []string }
+					if err := json.Unmarshal([]byte(messages[1].Content), &input); err != nil || !slices.Equal(input.Sources, []string{tc.quote}) {
+						t.Fatalf("verification sources = %q, error = %v", input.Sources, err)
+					}
+					if tc.quote == denial {
+						return Message{Content: `{"reason":"The quote explicitly denies free parking.","supported":true}`}
+					}
+					return Message{Content: `{"reason":"The quote only states the city.","supported":false}`}
+				})},
+			}
+			result, err := session.generate(t.Context(), question, []passageQuote{{ID: 1, Text: tc.quote}})
+			if err != nil || result.Status != tc.status {
+				t.Fatalf("response %+v, error %v", result, err)
+			}
+			if tc.status == "answered" && (len(result.Sources) != 1 || result.Sources[0].Text != tc.quote) {
+				t.Fatalf("response did not cite the verified quote: %+v", result.Sources)
+			}
+			if tc.status == "insufficient_evidence" && len(result.Sources) != 0 {
+				t.Fatalf("abstention returned citations: %+v", result.Sources)
+			}
+		})
+	}
+}
+
+func TestClosedTranscriptQuestionAbstainsWithoutSelectedEvidence(t *testing.T) {
+	const question = "¿Se retransmite la actividad?"
+	start, end := int64(0), int64(4000)
+	service := Service{
+		Search: testSearcher{{ResourceID: "audio", ContentType: "audio/mpeg", StartMS: &start, EndMS: &end,
+			FragmentID: "fragment", Text: "La actividad se celebra a las cinco en la sala dos."}},
+		Ranker: testRanker(func(string, []string) ([]int, error) { return []int{0}, nil }),
+		Chat: testChat(func(_ []Message, schema json.RawMessage) Message {
+			if string(schema) != quotesSchema {
+				t.Fatalf("generated an answer without selecting evidence: %s", schema)
+			}
+			return Message{Content: `{"quotes":[]}`}
+		}),
+	}
+	result, err := service.Query(t.Context(), "tenant", question, "audio")
+	if err != nil || result.Status != "insufficient_evidence" || len(result.Sources) != 0 {
+		t.Fatalf("response %+v, error %v", result, err)
+	}
+}
+
 func TestSelectQuotesRequiresExactTextFromTheNamedSource(t *testing.T) {
 	session := querySession{sources: []Source{
 		{Text: "El sábado abre a las 10:00. El domingo permanece cerrado."},

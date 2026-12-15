@@ -14,7 +14,7 @@ func TestGenericServiceQuestionAsksForDocumentWhenSearchFindsDifferentFiles(t *t
 		{ResourceID: "docx", FileName: "operativo.docx", FragmentID: "two", Text: "Municipios de la cooperativa."},
 	}}
 	got, err := service.Query(t.Context(), "tenant", "¿Qué cuatro municipios cubrió el servicio?", "")
-	if err != nil || got.Status != "insufficient_evidence" || !strings.Contains(got.Answer, "varios documentos") || len(got.Sources) != 0 {
+	if err != nil || got.Status != "insufficient_evidence" || !strings.Contains(got.Answer, "several documents") || len(got.Sources) != 0 {
 		t.Fatalf("ambiguous query was answered: %+v, %v", got, err)
 	}
 }
@@ -25,7 +25,7 @@ func TestGenericAnnualIncomeAsksForDocument(t *testing.T) {
 		{ResourceID: "docx", FileName: "operativo.docx", Text: "Ingresos anuales de la cooperativa."},
 	}}
 	got, err := service.Query(t.Context(), "tenant", "¿Cuáles fueron los ingresos anuales?", "")
-	if err != nil || got.Status != "insufficient_evidence" || !strings.Contains(got.Answer, "varios documentos") {
+	if err != nil || got.Status != "insufficient_evidence" || !strings.Contains(got.Answer, "several documents") {
 		t.Fatalf("generic annual income selected a document: %+v, %v", got, err)
 	}
 }
@@ -55,7 +55,7 @@ func TestGenerateRetriesIncompleteEnumeration(t *testing.T) {
 			if turns == 1 {
 				return Message{Content: `{"answer":"Cubrió cuatro municipios.","source_ids":[1]}`}
 			}
-			if !strings.Contains(messages[0].Content, "enumera todos los nombres") {
+			if !strings.Contains(messages[0].Content, "list every requested name") {
 				t.Fatal("the retry did not ask for the names")
 			}
 			return Message{Content: `{"answer":"Alicante, Elche, Orihuela y Alcoy.","source_ids":[1]}`}

@@ -69,15 +69,21 @@ func (p *Pipeline) searchCollection(ctx context.Context, tenant, resourceID stri
 		Should: []storage.FieldMatch{
 			{Field: storage.FieldIndexVersion, Value: p.indexVersion(documentVersion)},
 			{Field: storage.FieldIndexVersion, Value: p.indexVersion(csvDocumentVersion)},
-			{Field: storage.FieldIndexVersion, Value: p.indexVersion(transcriptVersion)},
 			{Field: storage.FieldIndexVersion, Value: p.indexVersion(imageVersion)},
 			{Field: storage.FieldIndexVersion, Value: p.indexVersion("image-v1")},
 			{Field: storage.FieldIndexVersion, Value: p.indexVersion("image-v2")},
-			{Field: storage.FieldIndexVersion, Value: p.indexVersion(videoVersion)},
-			{Field: storage.FieldIndexVersion, Value: p.indexVersion(previousVideoVersion)},
 			{Field: storage.FieldIndexVersion, Value: p.indexVersion(visualImageVersion)},
-			{Field: storage.FieldIndexVersion, Value: p.indexVersion(visualVideoVersion)},
 		},
+	}
+	mediaVersions := make(map[string]string)
+	for _, version := range []string{
+		transcriptVersion, "transcript-v1",
+		videoVersion, "video-v2", "video-v1",
+		visualVideoVersion, "video-v3-siglip",
+	} {
+		indexVersion := p.indexVersion(version)
+		mediaVersions[indexVersion] = version
+		filter.Should = append(filter.Should, storage.FieldMatch{Field: storage.FieldIndexVersion, Value: indexVersion})
 	}
 	if resourceID != "" {
 		filter.Must = append(filter.Must, storage.FieldMatch{Field: storage.FieldResourceID, Value: resourceID})
@@ -130,17 +136,17 @@ func (p *Pipeline) searchCollection(ctx context.Context, tenant, resourceID stri
 			}
 			result := Result{ResourceID: id, FileName: resource.FileName, FragmentID: hit.ID,
 				Text: text, Score: hit.Score, Page: page, Pages: pages, Section: section, Sheet: sheet, Cells: cells, ContentType: resource.ContentType}
-			if version == p.indexVersion(transcriptVersion) || version == p.indexVersion(videoVersion) || version == p.indexVersion(previousVideoVersion) || version == p.indexVersion(visualVideoVersion) {
+			if mediaVersion, ok := mediaVersions[version]; ok {
 				start, startOK := hit.Payload[storage.FieldTimestampStart].(int64)
 				end, endOK := hit.Payload[storage.FieldTimestampEnd].(int64)
 				if !startOK || !endOK || start < 0 || end <= start {
 					continue
 				}
 				result.StartMS, result.EndMS = &start, &end
-				if withContext && section != "Lo que se ve" {
+				if withContext && NormalizeMediaSection(resource.ContentType, section) != VideoFrameSection {
 					transcript, cached := transcripts[id]
 					if !cached {
-						transcript, err = p.loadTranscriptContext(ctx, resource)
+						transcript, err = p.loadTranscriptContext(ctx, resource, mediaVersion)
 						if err != nil {
 							return nil, failed("transcript_context_unavailable", err)
 						}
@@ -149,6 +155,7 @@ func (p *Pipeline) searchCollection(ctx context.Context, tenant, resourceID stri
 					transcript.expand(&result)
 				}
 			}
+			result.Section = NormalizeMediaSection(resource.ContentType, result.Section)
 			results = append(results, result)
 			if len(results) == limit {
 				return results, nil
@@ -165,15 +172,7 @@ type transcriptContext struct {
 	indexes   map[string]int
 }
 
-func (p *Pipeline) loadTranscriptContext(ctx context.Context, resource storage.Resource) (transcriptContext, error) {
-	version := transcriptVersion
-	if resource.IndexVersion == p.indexVersion(visualVideoVersion) {
-		version = visualVideoVersion
-	} else if resource.IndexVersion == p.indexVersion(videoVersion) {
-		version = videoVersion
-	} else if resource.IndexVersion == p.indexVersion(previousVideoVersion) {
-		version = previousVideoVersion
-	}
+func (p *Pipeline) loadTranscriptContext(ctx context.Context, resource storage.Resource, version string) (transcriptContext, error) {
 	path := checkpointRoot(resource, version) + "/fragments.json"
 	var fragments []Fragment
 	found, err := readCheckpoint(ctx, p.Objects, p.DerivedContainer, path, &fragments)

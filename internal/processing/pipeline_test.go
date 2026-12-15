@@ -274,3 +274,67 @@ func (q *testIndex) Search(_ context.Context, tenant, _ string, query storage.Se
 	}
 	return out, nil
 }
+
+func TestReindexUsesNewTranscriptAndKeepsLegacySearchUntilPublish(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		contentType, legacy, current string
+		vision                       bool
+	}{
+		{"audio/ogg", "transcript-v1", transcriptVersion, false},
+		{"video/mp4", "video-v2", videoVersion, true},
+	} {
+		t.Run(tc.contentType, func(t *testing.T) {
+			resource := storage.Resource{
+				TenantID: "demo", ResourceID: "recording", BlobPath: "recording/original",
+				ContentType: tc.contentType, ContentHash: "hash", Status: storage.ResourceProcessed,
+				IndexVersion: tc.legacy + ":test-revision",
+			}
+			objects := &testObjects{blobs: map[string][]byte{
+				"raw/" + resource.BlobPath: []byte("original audio"),
+				"derived/" + checkpointRoot(resource, tc.legacy) + "/fragments.json": []byte(
+					`[{"text":"old first","start_ms":0,"end_ms":1000},{"text":"old second","start_ms":1000,"end_ms":2000}]`,
+				),
+			}}
+			id := storage.DeterministicPointID("document", resource.TenantID, resource.ResourceID, resource.IndexVersion, "0")
+			index := &testIndex{points: map[string]storage.VectorPoint{id: {
+				ID: id,
+				Payload: map[string]any{
+					storage.FieldTenantID: resource.TenantID, storage.FieldResourceID: resource.ResourceID,
+					storage.FieldIndexVersion: resource.IndexVersion, "text": "old first",
+					storage.FieldTimestampStart: int64(0), storage.FieldTimestampEnd: int64(1000),
+				},
+			}}}
+			start, end := int64(100), int64(900)
+			extractCalls := 0
+			repo := &testResources{resource: resource}
+			pipeline := &Pipeline{
+				VideoVision: tc.vision, Objects: objects, Resources: repo,
+				Vectors: index, Embed: &testEmbedder{}, RawContainer: "raw", DerivedContainer: "derived",
+				Collection: "test", ModelRevision: "test-revision",
+				Extract: extractorFunc(func(_ context.Context, _ storage.Resource, body io.Reader) ([]Fragment, error) {
+					extractCalls++
+					original, err := io.ReadAll(body)
+					if err != nil || string(original) != "original audio" {
+						t.Fatalf("unexpected extraction input %q, error %v", original, err)
+					}
+					return []Fragment{{Text: "updated transcription", StartMS: &start, EndMS: &end}}, nil
+				}),
+			}
+			search := ContextSearch{Pipeline: pipeline}
+			hits, err := search.Search(ctx, resource.TenantID, "words", resource.ResourceID, 10)
+			if err != nil || len(hits) != 1 || hits[0].Text != "old first old second" || *hits[0].EndMS != 2000 {
+				t.Fatalf("legacy transcript context: %v, %v", hits, err)
+			}
+			if err := pipeline.Run(ctx, resource, func(string, int32) error { return nil }); err != nil {
+				t.Fatal(err)
+			}
+			hits, err = search.Search(ctx, resource.TenantID, "words", resource.ResourceID, 10)
+			if err != nil || extractCalls != 1 || len(hits) != 1 || hits[0].Text != "updated transcription" ||
+				*hits[0].StartMS != start || *hits[0].EndMS != end ||
+				repo.resource.IndexVersion != pipeline.indexVersion(tc.current) {
+				t.Fatalf("updated transcript not published correctly: %v, extract calls %d, error %v", hits, extractCalls, err)
+			}
+		})
+	}
+}
