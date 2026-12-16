@@ -9,7 +9,7 @@ ALL_QUERY_MODELS := $(QUERIES_COMPOSE) -f $(COMPOSE_DIR)/compose.vision.yaml --p
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build run run-worker test race fmt vet tidy verify up up-full up-ingestion up-documents up-document-models stop-documents documents-ps documents-logs up-queries stop-queries queries-ps down ps logs image
+.PHONY: help build run run-worker test test-api race fmt vet tidy verify up up-full up-ingestion up-documents up-document-models stop-documents documents-ps documents-logs up-queries stop-queries queries-ps down ps logs image
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -28,6 +28,12 @@ run-worker: ## Run the ingestion worker on the host (loads .env when present)
 
 test: ## Run all tests
 	$(GO) test ./...
+
+test-api: ## Exercise the API and worker with local test infrastructure
+	@set -e; test_bin=$$(mktemp -d); trap 'rm -f "$$test_bin/mar-api" "$$test_bin/mar-worker"; rmdir "$$test_bin"' EXIT; \
+		$(GO) build -o "$$test_bin/mar-api" ./cmd/api; \
+		$(GO) build -o "$$test_bin/mar-worker" ./cmd/worker; \
+		python3 deploy/scripts/test-api.py "$$test_bin/mar-api" "$$test_bin/mar-worker"
 
 race: ## Run tests with the race detector
 	$(GO) test -race ./...

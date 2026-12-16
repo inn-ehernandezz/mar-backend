@@ -1,0 +1,58 @@
+name: Backend tests
+
+on:
+  pull_request:
+  push:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: mar-ci
+      MAR_EMULATOR_ACCEPT_EULA: "Y"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check formatting and vet
+        run: |
+          unformatted=$(gofmt -l cmd internal)
+          if [[ -n "$unformatted" ]]; then
+            printf '%s\n' "$unformatted"
+            exit 1
+          fi
+          go vet ./...
+      - name: Start test infrastructure
+        run: |
+          export MAR_EMULATOR_SQL_PASSWORD="$(python3 -c 'import secrets; print("Aa1!" + secrets.token_hex(16))')"
+          echo "::add-mask::$MAR_EMULATOR_SQL_PASSWORD"
+          docker compose --env-file /dev/null --project-directory . -f deploy/compose/compose.yaml \
+            --profile messaging up -d --wait --wait-timeout 180 qdrant azurite servicebus
+      - name: Run Go unit and storage integration tests
+        shell: bash
+        run: |
+          go test -count=1 -v ./... | tee "$RUNNER_TEMP/go-tests.log"
+          if grep -F -- '--- SKIP:' "$RUNNER_TEMP/go-tests.log"; then
+            echo "Go tests were skipped. Check the integration dependencies."
+            exit 1
+          fi
+      - name: Run media worker and evaluation tests
+        run: |
+          python3 -m unittest discover -s workers/media
+          python3 -m unittest discover -s deploy/scripts -p test_evaluate_queries.py
+      - name: Run API and worker end-to-end tests
+        run: make test-api
+      - name: Show infrastructure diagnostics
+        if: failure()
+        run: |
+          docker compose --env-file /dev/null --project-directory . -f deploy/compose/compose.yaml \
+            --profile messaging logs --tail 100 qdrant azurite servicebus-db servicebus

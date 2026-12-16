@@ -1,0 +1,60 @@
+{
+  "version": "1",
+  "cases": [
+    {
+      "id": "pdf-return-period",
+      "fixture": "returns.pdf",
+      "question": "How many days do customers have to return a purchase?",
+      "answer_pattern": "\\b(?:30|thirty)\\b",
+      "citation": {"page": 1, "text_pattern": "\\b30 days\\b"}
+    },
+    {
+      "id": "pdf-return-period-paraphrase",
+      "fixture": "returns.pdf",
+      "question": "What is the time window for bringing back an item I bought?",
+      "answer_pattern": "\\b(?:30|thirty)\\b",
+      "citation": {"page": 1, "text_pattern": "\\b30 days\\b"}
+    },
+    {
+      "id": "pdf-missing-fee",
+      "fixture": "returns.pdf",
+      "question": "What fee does the store charge for returns?",
+      "abstain": true
+    },
+    {
+      "id": "csv-exact-row",
+      "fixture": "sales.csv",
+      "question": "How many units were sold in sale V0003?",
+      "answer_pattern": "^\\s*2\\s*$",
+      "citation": {"cells": "row 2"}
+    },
+    {
+      "id": "audio-meeting-time",
+      "fixture": "meeting.wav",
+      "question": "At what time does the meeting start?",
+      "answer_pattern": "\\b(?:9|nine)\\b",
+      "citation": {"window_ms": [0, 3000], "text_pattern": "\\b(?:9|nine)\\b"}
+    },
+    {
+      "id": "video-gate-number",
+      "fixture": "gate.mp4",
+      "question": "What gate number is visible in the video frame at 00:01?",
+      "answer_pattern": "\\b(?:42|forty[- ]two)\\b",
+      "citation": {"window_ms": [0, 4000], "section": "Video frame"}
+    },
+    {
+      "id": "photo-gate-number",
+      "fixture": "gate.png",
+      "question": "What gate number is printed in the image?",
+      "answer_pattern": "\\b(?:42|forty[- ]two)\\b",
+      "citation": {"text_pattern": "\\b(?:42|forty[- ]two)\\b"}
+    },
+    {
+      "id": "photo-describe-sign",
+      "fixture": "gate.png",
+      "question": "Describe what is visible on the sign in the image.",
+      "expected_answer": "Black text reading GATE 42 on a white background.",
+      "citation": {"text_pattern": "\\bgate\\b"}
+    }
+  ]
+}

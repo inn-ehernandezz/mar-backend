@@ -377,6 +377,27 @@ Use Python 3.12, as in the worker image, to run
 Check the verbose output for `SKIP`. It marks the ingestion and storage
 integration tests that could not reach their dependencies.
 
+#### API end-to-end tests
+
+Use disposable Qdrant, Azurite, and Service Bus emulators on the default local
+ports. With the emulator settings from `.env.example` configured, start only
+the dependencies and then run the test:
+
+```bash
+docker compose --project-directory . -f deploy/compose/compose.yaml \
+  --profile messaging up -d --wait qdrant azurite servicebus
+make test-api
+```
+
+The test builds and launches the API on loopback port 18080 and starts its own
+worker. Keep other workers stopped. It uses unique test tenants and synthetic
+CSV content, and leaves the emulator data in place. A local HTTP fixture
+supplies extraction and embeddings and fails the first extraction to exercise
+retry. The query checks MAR's deterministic CSV answer and citation.
+
+The GitHub Actions workflow runs the Go and Python suites and the API
+end-to-end test. A skipped Go integration test fails the CI run.
+
 ## Phase 4 startup commands
 
 Run these from the repository root with the local `.env` configured for
@@ -552,6 +573,30 @@ contradicted. Correct abstentions have no citation to review. A missed answer
 with known reference data warrants checking the original source and the
 retrieved evidence before assigning a cause. Keep review exports local
 because they may contain document text.
+
+#### Multimodal quality benchmark
+
+Run the versioned synthetic corpus against a local or test stack with document,
+transcription, vision, and query models enabled. Use a fresh evaluation tenant
+when comparing indexing or model changes so each fixture is processed again.
+
+```bash
+python3 deploy/scripts/evaluate-queries.py --base-url "$BASE" \
+  --tenant "rag-eval-$(date +%s)" \
+  deploy/evaluation/corpus.json /tmp/mar-rag-baseline.json
+```
+
+The runner uploads a PDF, CSV, audio clip, video, and image, waits for indexing,
+and executes the same scoped questions in order. The JSON report records each
+response, citation, request ID, and elapsed time. The summary counts matching
+answer patterns, matching citations, and correct abstentions, and reports p95
+over successful HTTP calls. Literal answer patterns check objective values.
+Review open answers and the meaning of the cited evidence in the report.
+
+Use a new report filename on each run and record the commit, model versions,
+and accelerator settings when comparing reports. Exit code 1 indicates a failed
+quality check and 2 indicates an ingestion or query error. CI runs the scoring
+tests. The benchmark against running models is a separate command.
 
 Follow the [quick start](#quick-start-for-document-queries) to configure the
 emulator and run an upload through the full query stack.
