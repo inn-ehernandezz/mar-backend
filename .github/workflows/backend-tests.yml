@@ -46,7 +46,9 @@ jobs:
             exit 1
           fi
       - name: Run media worker and evaluation tests
+        shell: bash
         run: |
+          grep '^Pillow==' workers/media/requirements.txt | python3 -m pip install -r /dev/stdin
           python3 -m unittest discover -s workers/media
           python3 -m unittest discover -s deploy/scripts -p test_evaluate_queries.py
       - name: Run API and worker end-to-end tests
