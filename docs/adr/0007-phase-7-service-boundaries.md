@@ -134,6 +134,80 @@ stays queued while the image worker completes a job, and that a scheduled video
 retry survives a worker restart. The test uses synthetic model responses and
 measures functional separation.
 
+### Index and search cutover
+
+Compose runs an independent `index` service from the Go image with the
+`mar-api index` entry point. Its HTTP listener is available on the Compose
+network. The API and workers use `MAR_INDEX_URL` and leave their Qdrant clients
+uninitialized. The public OpenAPI and the ingestion queue messages keep their
+existing shapes. The [private contract](../../contracts/openapi/index.internal.yaml)
+defines the versioned staging, publication and search endpoints.
+
+Format workers write extraction checkpoints to Blob and submit the tenant,
+resource, job and attempt to the index service. The index service reads the
+stored resource and checkpoint, writes all vector batches through
+`TenantVectorStore`, and records a durable receipt for the attempt. The worker
+enters the existing cancellation cutoff before requesting publication. The
+index service checks the current job grant and receipt, then changes the active
+version with an ETag and a generation ordered by job creation. An older job
+cannot replace a newer published generation. Search uses the existing active
+version to select visible points throughout staging and retries. This cutover
+keeps the active version in the resource row for compatibility with the public
+metadata and existing indexes. The index service owns the publication fields.
+
+Existing points and checkpoints are reused. Use the same model revision and
+collection settings across the cutover. The index listener requires service
+authentication before production use. Local end-to-end checks run the API and
+workers with an unreachable Qdrant URL and the index listener with real Qdrant
+access. Tests also cover visibility before a new index version is published.
+
+### Resources and Jobs cutover
+
+Compose runs `mar-api resources` and `mar-api jobs` as private listeners. The
+public API forwards the existing resource, upload, reindex, job status and
+cancellation operations to their owners. The gateway forwards the validated
+tenant and request ID and returns the owner status, body, `Location` and
+`Idempotency-Key`. The [private owner contract](../../contracts/openapi/owners.internal.yaml)
+covers the operations workers and Index use to read originals and catalog
+metadata, submit work and update job attempts.
+
+Resources owns the raw container, resource catalog and submission journal.
+It saves the intent before uploading the original and uses the same deterministic
+IDs when submitting a job again. The reconciler checks the stored Blob size and
+hash metadata when the catalog still shows a pending upload. A client can
+resend an upload that did not finish writing its Blob. After the original is
+durable, reconciliation can deliver the request even if either owner stopped
+or the response from Jobs was lost. Reindex requests also use the journal.
+Jobs atomically records the job and its existing v1 outbox entry and owns
+publication, retries, lease recovery and cancellation. The existing message
+shapes, IDs, table names and Blob paths support work created before the cutover.
+
+Format workers read originals from Resources over HTTP and write derived
+artifacts to Blob. They use conditional Jobs operations to claim attempts,
+record progress, renew leases and authorize index publication. Index still
+checks the current Jobs grant and staged receipt. Resources applies only the
+index publication fields to its catalog using the expected ETag and generation.
+The API, index listener and format workers use the owners' HTTP contracts for
+the catalog and Jobs data and initialize no Table client in the split topology.
+Azurite still uses a shared development account key. Production needs scoped
+storage credentials and authenticated private service identities.
+
+For a local cutover, let active jobs finish and stop the previous API and Go
+workers before starting the updated Compose services. Keep the existing
+Azurite, Qdrant and Service Bus data. Use the usual `make up-ingestion`,
+`make up-documents` or `make up-queries` entry point for the required profiles.
+For rollback, allow the Resources journal to reconcile and stop the new services
+and workers before restoring the previous API and Go workers. The prior
+binaries can use the existing catalog, original blobs and Jobs table. The
+submission journal is retained for recovery if the new Resources service is
+started again.
+
+`make test-api` uses separate HTTP processes and transient inference fixtures.
+It checks gateway compatibility, tenant-scoped catalog and original lookups,
+conditional job operations, retry after a worker restarts, and recovery of an
+upload and reindex after restarting the two owners. The test configures an
+unreachable Table endpoint for the gateway, workers and index listener.
+
 ## Baseline and comparison
 
 Use the versioned [multimodal corpus](../../deploy/evaluation/corpus.json) and

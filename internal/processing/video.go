@@ -19,7 +19,7 @@ func (p *Pipeline) InspectVideo(ctx context.Context, resource storage.Resource, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 55*time.Second)
 	defer cancel()
-	blob, err := p.Objects.Get(ctx, p.RawContainer, resource.BlobPath)
+	blob, err := storage.OpenOriginal(ctx, p.Originals, p.Objects, p.RawContainer, resource)
 	if err != nil {
 		return nil, err
 	}

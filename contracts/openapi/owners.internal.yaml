@@ -1,0 +1,221 @@
+openapi: 3.0.3
+info:
+  title: MAR private Resources and Jobs API
+  version: 1.0.0
+  description: >
+    Local service-to-service transport. Each operation requires explicit tenant
+    context. Public resource and job operations use the canonical public API
+    schemas on their respective private owner listeners.
+paths:
+  /internal/v1/resources/{id}:
+    servers: &resources [{url: "http://resources:8080"}]
+    parameters: &target
+      - {$ref: "./openapi.yaml#/components/parameters/TenantID"}
+      - {$ref: "#/components/parameters/ID"}
+      - {$ref: "#/components/parameters/RequestID"}
+    get:
+      operationId: readCatalog
+      responses:
+        "200": &catalog
+          description: Internal catalog record
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Resource"}
+        "400": &invalid {$ref: "./openapi.yaml#/components/responses/InvalidArgument"}
+        "401": &tenantRequired {$ref: "./openapi.yaml#/components/responses/TenantRequired"}
+        "404": &absent {$ref: "./openapi.yaml#/components/responses/NotFound"}
+        "503": &unavailable {$ref: "./openapi.yaml#/components/responses/StorageUnavailable"}
+  /internal/v1/resources/{id}/original:
+    servers: *resources
+    parameters: *target
+    get:
+      operationId: streamOriginal
+      responses:
+        "200":
+          description: Original bytes with the stored Content-Type
+          content:
+            "*/*":
+              schema: {type: string, format: binary}
+        "400": *invalid
+        "401": *tenantRequired
+        "404": *absent
+        "503": *unavailable
+  /internal/v1/resources/{id}/index:
+    servers: *resources
+    parameters: *target
+    put:
+      operationId: updatePublishedIndex
+      description: Change publication metadata conditionally using the catalog ETag.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [etag, content_sha256, index_version, index_generation]
+              properties:
+                etag: {type: string}
+                content_sha256: {type: string}
+                index_version: {type: string, minLength: 1, maxLength: 256}
+                index_generation: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        "200": *catalog
+        "400": *invalid
+        "401": *tenantRequired
+        "404": *absent
+        "409": &conflict {$ref: "./openapi.yaml#/components/responses/Conflict"}
+        "503": *unavailable
+  /internal/v1/jobs:
+    servers: &jobs [{url: "http://jobs:8080"}]
+    parameters:
+      - {$ref: "./openapi.yaml#/components/parameters/TenantID"}
+      - {$ref: "#/components/parameters/RequestID"}
+    post:
+      operationId: submitJob
+      description: Reuses the deterministic job ID for retries. Creates the job and outbox atomically.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Submission"}
+      responses:
+        "200": &jobState
+          description: Authoritative job state
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Job"}
+        "400": *invalid
+        "401": *tenantRequired
+        "409": *conflict
+        "503": *unavailable
+  /internal/v1/jobs/{id}:
+    servers: *jobs
+    parameters: *target
+    get:
+      operationId: readJobState
+      responses:
+        "200": *jobState
+        "400": *invalid
+        "401": *tenantRequired
+        "404": *absent
+        "503": *unavailable
+    put:
+      operationId: updateJobAttempt
+      description: Claim an attempt, renew its lease, record progress, or finish it using the current ETag.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [job, etag]
+              properties:
+                job: {$ref: "#/components/schemas/Job"}
+                etag: {type: string}
+      responses:
+        "200": *jobState
+        "400": *invalid
+        "401": *tenantRequired
+        "404": *absent
+        "409": *conflict
+        "503": *unavailable
+  /internal/v1/jobs/{id}/retry:
+    servers: *jobs
+    parameters: *target
+    post:
+      operationId: scheduleJobRetry
+      description: Schedule the next attempt and its outbox entry conditionally using the current ETag.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [etag, reason]
+              properties:
+                etag: {type: string}
+                reason: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        "200":
+          description: Retry scheduled
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: false}
+        "400": *invalid
+        "401": *tenantRequired
+        "404": *absent
+        "409": *conflict
+        "503": *unavailable
+components:
+  parameters:
+    ID:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    RequestID:
+      name: X-Request-ID
+      in: header
+      schema: {type: string, format: uuid}
+  schemas:
+    Submission:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, job_id, resource_id, job_type, request_id]
+      properties:
+        tenant_id: {type: string}
+        job_id: {type: string, format: uuid}
+        resource_id: {type: string, format: uuid}
+        job_type: {type: string, enum: [ingestion, document_indexing, image_indexing, transcript_indexing]}
+        pipeline: {type: string, enum: ["", image, audio, video]}
+        request_id: {type: string, format: uuid}
+    Job:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, job_id, resource_id, job_type, status, progress, attempts, etag]
+      properties:
+        tenant_id: {type: string}
+        job_id: {type: string, format: uuid}
+        resource_id: {type: string, format: uuid}
+        job_type: {type: string}
+        status: {type: string, enum: [PENDING, QUEUED, PROCESSING, COMPLETED, FAILED, CANCELLED]}
+        progress: {type: integer, minimum: 0, maximum: 100}
+        attempts: {type: integer, minimum: 0, maximum: 3}
+        stage: {type: string}
+        pipeline: {type: string}
+        error_stage: {type: string}
+        commit_started: {type: boolean}
+        lease_until: {type: string, format: date-time, nullable: true}
+        dispatch_id: {type: string}
+        dispatch_at: {type: string, format: date-time, nullable: true}
+        request_id: {type: string}
+        error_code: {type: string}
+        error_message: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        started_at: {type: string, format: date-time, nullable: true}
+        completed_at: {type: string, format: date-time, nullable: true}
+        schema_version: {type: integer}
+        etag: {type: string}
+    Resource:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, resource_id, blob_path, status, etag]
+      properties:
+        tenant_id: {type: string}
+        resource_id: {type: string, format: uuid}
+        file_name: {type: string}
+        content_type: {type: string}
+        file_size: {type: integer, format: int64}
+        blob_path: {type: string}
+        content_sha256: {type: string}
+        index_version: {type: string}
+        index_generation: {type: string}
+        status: {type: string, enum: [PENDING, STORED, PROCESSED, FAILED]}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        schema_version: {type: integer}
+        etag: {type: string}

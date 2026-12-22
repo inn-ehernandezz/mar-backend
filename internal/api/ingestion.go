@@ -182,9 +182,9 @@ func (deps RouterDeps) job(c *gin.Context, cancel bool) {
 	var job storage.Job
 	var err error
 	if cancel {
-		job, err = deps.Ingestion.Cancel(ctx, tenant, strings.ToLower(id))
+		job, err = deps.JobService.Cancel(ctx, tenant, strings.ToLower(id))
 	} else {
-		job, err = deps.Ingestion.Jobs.Get(ctx, tenant, strings.ToLower(id))
+		job, err = deps.JobService.Get(ctx, tenant, strings.ToLower(id))
 	}
 	if err != nil {
 		deps.ingestionError(c, err)

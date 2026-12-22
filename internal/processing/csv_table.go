@@ -48,7 +48,7 @@ func (p *Pipeline) ReadCSVTable(ctx context.Context, tenant, resourceID string) 
 	if resource.FileSize > maxQueryCSVBytes {
 		return CSVTable{}, true, nil
 	}
-	object, err := p.Objects.Get(ctx, p.RawContainer, resource.BlobPath)
+	object, err := storage.OpenOriginal(ctx, p.Originals, p.Objects, p.RawContainer, resource)
 	if err != nil {
 		return CSVTable{}, true, fmt.Errorf("open original CSV: %w", err)
 	}

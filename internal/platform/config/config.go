@@ -31,8 +31,10 @@ const (
 
 // Config is the complete service configuration.
 type Config struct {
-	Env         string
-	ServiceName string
+	Env          string
+	ServiceName  string
+	ResourcesURL string
+	JobsURL      string
 
 	Server     ServerConfig
 	Log        LogConfig
@@ -113,8 +115,9 @@ type TableConfig struct {
 	// TableResources and TableJobs are the Table Storage tables. The jobs table
 	// will also host the `outbox` entities in the same partition, a
 	// requirement of the outbox pattern (see ADR 0002 and ADR 0006).
-	TableResources string
-	TableJobs      string
+	TableResources   string
+	TableJobs        string
+	TableSubmissions string
 
 	RequestTimeout time.Duration
 }
@@ -137,6 +140,7 @@ type BusConfig struct {
 
 type ProcessingConfig struct {
 	Enabled              bool
+	IndexURL             string
 	ExtractorURL         string
 	DocumentExtractorURL string
 	ImageExtractorURL    string
@@ -232,7 +236,12 @@ func Load() (Config, error) {
 	cfg.Bus.TopicNotifications = getString("MAR_SERVICEBUS_TOPIC_NOTIFICATIONS", cfg.Bus.TopicNotifications)
 	cfg.Bus.MaxConcurrent = getInt("MAR_SERVICEBUS_MAX_CONCURRENT", cfg.Bus.MaxConcurrent)
 
+	cfg.ResourcesURL = getString("MAR_RESOURCES_URL", "")
+	cfg.JobsURL = getString("MAR_JOBS_URL", "")
+	cfg.Table.TableSubmissions = getString("MAR_TABLE_SUBMISSIONS", cfg.Table.TableSubmissions)
+
 	cfg.Processing.Enabled = getBool("MAR_PROCESSING_ENABLED", cfg.Processing.Enabled)
+	cfg.Processing.IndexURL = getString("MAR_INDEX_URL", "")
 	cfg.Processing.ExtractorURL = getString("MAR_PROCESSING_EXTRACTOR_URL", cfg.Processing.ExtractorURL)
 	cfg.Processing.DocumentExtractorURL = getString("MAR_PROCESSING_DOCUMENT_EXTRACTOR_URL", "")
 	cfg.Processing.ImageExtractorURL = getString("MAR_PROCESSING_IMAGE_EXTRACTOR_URL", "")
@@ -300,12 +309,13 @@ func defaults() Config {
 			RequestTimeout:       30 * time.Second,
 		},
 		Table: TableConfig{
-			Endpoint:       "http://localhost:10002/devstoreaccount1",
-			AccountName:    azuriteAccountName,
-			AccountKey:     azuriteAccountKey,
-			TableResources: "resources",
-			TableJobs:      "jobs",
-			RequestTimeout: 10 * time.Second,
+			Endpoint:         "http://localhost:10002/devstoreaccount1",
+			AccountName:      azuriteAccountName,
+			AccountKey:       azuriteAccountKey,
+			TableResources:   "resources",
+			TableJobs:        "jobs",
+			TableSubmissions: "resourcesubmissions",
+			RequestTimeout:   10 * time.Second,
 		},
 		Bus: BusConfig{
 			QueueIngestion: "ingestion",
@@ -415,6 +425,10 @@ func (c Config) Validate() error {
 		errs = append(errs, errors.New("MAR_TABLE_JOBS must not be empty"))
 	}
 
+	if name := c.Table.TableSubmissions; strings.EqualFold(name, c.Table.TableResources) || strings.EqualFold(name, c.Table.TableJobs) {
+		errs = append(errs, errors.New("MAR_TABLE_SUBMISSIONS must use a separate table"))
+	}
+
 	// Local destinations are not allowed in production: they would indicate that
 	// the service points to emulators (Azurite) or to the machine itself.
 	if c.IsProduction() {
@@ -427,6 +441,19 @@ func (c Config) Validate() error {
 				errs = append(errs, fmt.Errorf(
 					"%s points to a local destination (%q), not allowed in production",
 					target.name, target.value))
+			}
+		}
+	}
+
+	for _, endpoint := range []struct{ name, value string }{
+		{"MAR_RESOURCES_URL", c.ResourcesURL}, {"MAR_JOBS_URL", c.JobsURL},
+	} {
+		if endpoint.value != "" {
+			if err := validateModelBaseURL(endpoint.name, endpoint.value); err != nil {
+				errs = append(errs, err)
+			}
+			if c.IsProduction() {
+				errs = append(errs, fmt.Errorf("%s requires authenticated service transport before production use", endpoint.name))
 			}
 		}
 	}
@@ -478,12 +505,16 @@ func (c Config) Validate() error {
 	}
 
 	// Inference.
+	if c.Processing.IndexURL != "" && !c.Processing.Enabled {
+		errs = append(errs, errors.New("MAR_INDEX_URL requires MAR_PROCESSING_ENABLED=true"))
+	}
 	if c.Processing.Enabled {
 		endpoints := map[string]string{
 			"MAR_PROCESSING_EXTRACTOR_URL": c.Processing.ExtractorURL,
 			"MAR_MODEL_BGE_M3_URL":         c.Inference.BGEM3URL,
 		}
 		for name, value := range map[string]string{
+			"MAR_INDEX_URL":                         c.Processing.IndexURL,
 			"MAR_PROCESSING_DOCUMENT_EXTRACTOR_URL": c.Processing.DocumentExtractorURL,
 			"MAR_PROCESSING_IMAGE_EXTRACTOR_URL":    c.Processing.ImageExtractorURL,
 			"MAR_PROCESSING_AUDIO_EXTRACTOR_URL":    c.Processing.AudioExtractorURL,

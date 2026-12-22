@@ -20,18 +20,31 @@ x-azurite-account-name: &azurite-account-name devstoreaccount1
 x-azurite-account-key: &azurite-account-key Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==
 
 # Local messaging is optional and shares the persistence endpoints.
-x-local-storage: &local-storage
+x-local-blob: &local-blob
   MAR_BLOB_ENDPOINT: http://azurite:10000/devstoreaccount1
   MAR_BLOB_ACCOUNT_NAME: *azurite-account-name
   MAR_BLOB_ACCOUNT_KEY: *azurite-account-key
+
+x-local-table: &local-table
   MAR_TABLE_ENDPOINT: http://azurite:10002/devstoreaccount1
   MAR_TABLE_ACCOUNT_NAME: *azurite-account-name
   MAR_TABLE_ACCOUNT_KEY: *azurite-account-key
   MAR_TABLE_RESOURCES: resources
   MAR_TABLE_JOBS: jobs
+  MAR_TABLE_SUBMISSIONS: resourcesubmissions
+
+x-owner-endpoints: &owner-endpoints
+  MAR_RESOURCES_URL: http://resources:8080
+  MAR_JOBS_URL: http://jobs:8080
 
 x-local-bus: &local-bus
   MAR_SERVICEBUS_CONNECTION_STRING: "Endpoint=sb://servicebus;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
+
+x-owner-health: &owner-health
+  test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health/ready"]
+  interval: 5s
+  timeout: 6s
+  retries: 12
 
 services:
   qdrant:
@@ -87,6 +100,10 @@ services:
     image: mar-backend/api:dev
     restart: unless-stopped
     depends_on:
+      resources:
+        condition: service_healthy
+      jobs:
+        condition: service_healthy
       qdrant:
         condition: service_healthy
       azurite:
@@ -102,8 +119,7 @@ services:
       MAR_QDRANT_TEXT_COLLECTION: text_embeddings
       MAR_QDRANT_VISUAL_COLLECTION: visual_embeddings
       MAR_QDRANT_TEXT_VECTOR_SIZE: "1024"
-      <<: [*local-storage, *local-bus]
-      MAR_SERVICEBUS_ENABLED: "${MAR_SERVICEBUS_ENABLED:-false}"
+      <<: [*local-blob, *owner-endpoints]
     ports:
       - "${MAR_DOCKER_HTTP_PORT:-8080}:8080"
     healthcheck:
@@ -113,6 +129,65 @@ services:
       retries: 5
       start_period: 10s
     networks: [mar]
+
+  resources:
+    profiles: [app, messaging, documents]
+    image: mar-backend/api:dev
+    command: ["resources"]
+    restart: unless-stopped
+    depends_on:
+      azurite:
+        condition: service_healthy
+      jobs:
+        condition: service_healthy
+    environment:
+      <<: [*local-blob, *local-table]
+      MAR_SERVICE_NAME: mar-resources
+      MAR_HTTP_ADDR: 0.0.0.0:8080
+      MAR_JOBS_URL: http://jobs:8080
+    networks: [mar]
+    healthcheck: *owner-health
+
+  jobs:
+    profiles: [app, messaging, documents]
+    image: mar-backend/api:dev
+    command: ["jobs"]
+    restart: unless-stopped
+    depends_on:
+      azurite:
+        condition: service_healthy
+      servicebus:
+        condition: service_started
+        required: false
+    environment:
+      <<: [*local-table, *local-bus]
+      MAR_SERVICE_NAME: mar-jobs
+      MAR_HTTP_ADDR: 0.0.0.0:8080
+      MAR_SERVICEBUS_ENABLED: "${MAR_SERVICEBUS_ENABLED:-false}"
+    networks: [mar]
+    healthcheck: *owner-health
+
+  index:
+    profiles: [documents]
+    image: mar-backend/api:dev
+    command: ["index"]
+    restart: unless-stopped
+    depends_on:
+      resources:
+        condition: service_healthy
+      jobs:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      azurite:
+        condition: service_healthy
+    environment:
+      <<: [*local-blob, *owner-endpoints]
+      MAR_SERVICE_NAME: mar-index
+      MAR_HTTP_ADDR: 0.0.0.0:8080
+      MAR_QDRANT_URL: http://qdrant:6334
+    networks: [mar]
+    healthcheck: *owner-health
 
   servicebus-db:
     profiles: [messaging]
@@ -148,12 +223,16 @@ services:
     entrypoint: ["/usr/local/bin/mar-worker"]
     restart: unless-stopped
     depends_on:
+      resources:
+        condition: service_healthy
+      jobs:
+        condition: service_healthy
       azurite:
         condition: service_healthy
       servicebus:
         condition: service_started
     environment: &ingestion-worker-environment
-      <<: [*local-storage, *local-bus]
+      <<: [*local-blob, *local-bus, *owner-endpoints]
       MAR_SERVICEBUS_ENABLED: "true"
     networks: [mar]
 

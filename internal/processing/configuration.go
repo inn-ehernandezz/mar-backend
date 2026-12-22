@@ -8,7 +8,7 @@ import (
 	"mar-backend/internal/storage"
 )
 
-func FromConfig(cfg config.Config, objects storage.ObjectStore, resources storage.ResourceRepository, vectors storage.TenantVectorStore) *Pipeline {
+func FromConfig(cfg config.Config, objects storage.ObjectStore, resources storage.ResourceIndexAccess, vectors storage.TenantVectorStore) *Pipeline {
 	embeddingURL := cfg.Inference.BGEM3URL
 	var accel *accelerator.GPU
 	if cfg.Inference.BGEM3CPUURL != "" {
@@ -36,6 +36,9 @@ func FromConfig(cfg config.Config, objects storage.ObjectStore, resources storag
 	}
 	if cfg.Qdrant.VisualCollectionVectorSize == visualVectorSize && cfg.Inference.Qwen3VisionURL != "" {
 		pipeline.VisualCollection = cfg.Qdrant.VisualCollection
+	}
+	if cfg.Processing.IndexURL != "" {
+		pipeline.Index = NewIndexClient(cfg.Processing.IndexURL)
 	}
 	return pipeline
 }

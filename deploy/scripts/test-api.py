@@ -13,7 +13,7 @@ from threading import Thread
 from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
-from uuid import uuid4
+from uuid import NAMESPACE_DNS, uuid4, uuid5
 
 
 CSV = b"id_venta,unidades\nV0003,2\n"
@@ -113,21 +113,26 @@ def stop_process(process):
         process.wait()
 
 
-def run(base, start_worker):
+def run(base, index_base, resources_base, jobs_base, start_worker, restart_owners):
     tenant, other = (f"api-test-{uuid4().hex}" for _ in range(2))
     boundary = uuid4().hex
     resources = "/v1/resources"
 
-    def upload(key, content, status=202, filename="sales.csv", content_type="text/csv"):
+    def upload(key, content, status=202, filename="sales.csv", content_type="text/csv", request_id=None):
         prefix = (
             f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; "
             f"filename=\"{filename}\"\r\nContent-Type: {content_type}\r\n\r\n"
         ).encode()
+        request_id = str(request_id or uuid4())
         result, headers = request(
             base, "POST", resources, status, tenant=tenant,
             body=prefix + content + f"\r\n--{boundary}--\r\n".encode(),
-            headers={"Idempotency-Key": key, "Content-Type": f"multipart/form-data; boundary={boundary}"},
+            headers={"Idempotency-Key": key, "Content-Type": f"multipart/form-data; boundary={boundary}",
+                     "X-Request-ID": request_id},
         )
+        require(headers.get_all("X-Request-ID") == [request_id], "Request ID changed across the gateway")
+        if status >= 400:
+            require(result["request_id"] == request_id, "Error body lost request correlation")
         if status == 202:
             require(headers.get("Location") == "/v1/jobs/" + result["job_id"], "Incorrect job location")
             require(headers.get("Idempotency-Key") == key, "Missing idempotency key")
@@ -137,9 +142,19 @@ def run(base, start_worker):
     upload("too-large", b"x" * MAX_BODY_BYTES, 413)
     cancelled = upload("cancel", CSV)
     cancelled_path = "/v1/jobs/" + cancelled["job_id"]
+    private_cancelled = "/internal/v1/jobs/" + cancelled["job_id"]
+    stale, _ = request(jobs_base, "GET", private_cancelled, 200, tenant=tenant)
+    request(base, "GET", private_cancelled, 404, tenant=tenant)
+    request(jobs_base, "GET", private_cancelled, 401)
+    request(jobs_base, "GET", private_cancelled, 404, tenant=other)
+    request(jobs_base, "PUT", private_cancelled, 409, tenant=tenant,
+            body={"job": {**stale, "status": "CANCELLED"}, "etag": stale["etag"]})
     for _ in range(2):
         result, _ = request(base, "POST", cancelled_path + "/cancel", 200, tenant=tenant)
         require(result["status"] == "CANCELLED", f"Unexpected cancellation: {result}")
+
+    request(jobs_base, "PUT", private_cancelled, 409, tenant=tenant,
+            body={"job": stale, "etag": stale["etag"]})
 
     video = upload("video", VIDEO, filename="gate.mp4", content_type="video/mp4")
     video_job = "/v1/jobs/" + video["job_id"]
@@ -148,12 +163,24 @@ def run(base, start_worker):
     image = upload("image", IMAGE, filename="gate.png", content_type="image/png")
     image_job = "/v1/jobs/" + image["job_id"]
     submission = upload("upload", CSV)
+    index_command = {"job_id": submission["job_id"], "resource_id": submission["resource_id"], "attempt": 1}
+    index_publish = "/internal/v1/index/publish"
+    request(base, "POST", index_publish, 404, tenant=tenant, body=index_command)
+    request(index_base, "POST", index_publish, 401, body=index_command)
+    request(index_base, "POST", index_publish, 404, tenant=other, body=index_command)
+    request(index_base, "POST", index_publish, 409, tenant=tenant, body=index_command)
     replay = upload("upload", CSV)
     require(all(replay[key] == submission[key] for key in ("job_id", "resource_id")), "Upload replay changed IDs")
     upload("upload", CSV.replace(b",2", b",3"), 409)
     resource_id = submission["resource_id"]
     resource = resources + "/" + resource_id
     job = "/v1/jobs/" + submission["job_id"]
+    original = "/internal/v1/resources/" + resource_id + "/original"
+    request(base, "GET", original, 404, tenant=tenant)
+    request(resources_base, "GET", original, 401)
+    request(resources_base, "GET", original, 404, tenant=other)
+    with urlopen(Request(resources_base + original, headers={"X-Tenant-ID": tenant}), timeout=10) as response:
+        require(response.read() == CSV, "Original differs from the uploaded bytes")
     question = {"query": "How many units were sold in sale V0003?", "resource_id": resource_id}
 
     operations = [
@@ -251,6 +278,35 @@ def run(base, start_worker):
         else:
             require(answer["status"] == "insufficient_evidence" and not answer["sources"],
                     f"Unexpected answer outside tenant: {answer}")
+    def deterministic_id(*parts):
+        return str(uuid5(NAMESPACE_DNS, "\x1f".join(parts) + "\x1f"))
+
+    recovery_key = "recover-upload"
+    recovery_id = deterministic_id("mar-ingestion", tenant, recovery_key)
+    recovery_request = uuid4()
+    recovery_reindex_id = deterministic_id("mar-document", tenant, resource_id, "recover-reindex")
+
+    def during_outage():
+        request(base, "GET", job, 503, tenant=tenant)
+        request(base, "GET", resource, 200, tenant=tenant)
+        upload(recovery_key, CSV, 503, request_id=recovery_request)
+        request(base, "POST", resource + "/index", 503, tenant=tenant,
+                headers={"Idempotency-Key": "recover-reindex"})
+
+    restart_owners(during_outage)
+    for recovered in (recovery_id, recovery_reindex_id):
+        path = "/v1/jobs/" + recovered
+        deadline = monotonic() + 30
+        while monotonic() < deadline:
+            try:
+                request(base, "GET", path, 200, tenant=tenant)
+                break
+            except AssertionError:
+                sleep(0.25)
+        completed(path)
+    recovered, _ = request(jobs_base, "GET", "/internal/v1/jobs/" + recovery_id, 200, tenant=tenant)
+    require(recovered["request_id"] == str(recovery_request), "Reconciliation lost the original request ID")
+    require(upload(recovery_key, CSV)["job_id"] == recovery_id, "Recovered upload replay changed job ID")
     print("API end-to-end checks passed.")
 
 
@@ -259,6 +315,9 @@ def main():
     parser.add_argument("api_binary")
     parser.add_argument("worker_binary")
     parser.add_argument("--port", type=int, default=18080)
+    parser.add_argument("--index-port", type=int, default=18081)
+    parser.add_argument("--resources-port", type=int, default=18083)
+    parser.add_argument("--jobs-port", type=int, default=18084)
     args = parser.parse_args()
     with ExitStack() as stack:
         endpoints = {}
@@ -276,6 +335,7 @@ def main():
             MAR_ENV="test",
             MAR_TABLE_JOBS=f"marjobs{run_id}",
             MAR_TABLE_RESOURCES=f"marresources{run_id}",
+            MAR_TABLE_SUBMISSIONS=f"marsubmissions{run_id}",
             MAR_QDRANT_URL=os.getenv("MAR_TEST_QDRANT_URL", "http://127.0.0.1:6334"),
             MAR_BLOB_ENDPOINT=os.getenv("MAR_TEST_BLOB_ENDPOINT", "http://127.0.0.1:10000/devstoreaccount1"),
             MAR_TABLE_ENDPOINT=os.getenv("MAR_TEST_TABLE_ENDPOINT", "http://127.0.0.1:10002/devstoreaccount1"),
@@ -303,14 +363,53 @@ def main():
             MAR_MODEL_RERANKER_URL=model,
         )
 
-        def start(binary, route=""):
-            process = Popen([binary], env={**env, "MAR_WORKER_ROUTE": route})
+        def start(binary, route="", *, command=(), settings=None):
+            process = Popen([binary, *command], env={**env, "MAR_WORKER_ROUTE": route, **(settings or {})})
             stack.callback(stop_process, process)
             return process
 
         base = f"http://127.0.0.1:{args.port}"
+        index_host = f"127.0.0.1:{args.index_port}"
+        resources_host = f"127.0.0.1:{args.resources_port}"
+        jobs_host = f"127.0.0.1:{args.jobs_port}"
+        index_base, resources_base, jobs_base = (f"http://{host}" for host in (index_host, resources_host, jobs_host))
+        unreachable_blob = "http://127.0.0.1:1/devstoreaccount1"
+        unreachable_table = "http://127.0.0.1:1/devstoreaccount1"
+        actual_table = env["MAR_TABLE_ENDPOINT"]
+
+        def start_jobs():
+            process = start(args.api_binary, command=("jobs",), settings={
+                "MAR_HTTP_ADDR": jobs_host, "MAR_BLOB_ENDPOINT": unreachable_blob,
+                "MAR_TABLE_ENDPOINT": actual_table, "MAR_RESOURCES_URL": "", "MAR_JOBS_URL": "", "MAR_INDEX_URL": "",
+            })
+            wait_ready(jobs_base, process)
+            return process
+
+        def start_resources():
+            process = start(args.api_binary, command=("resources",), settings={
+                "MAR_HTTP_ADDR": resources_host, "MAR_TABLE_ENDPOINT": actual_table,
+                "MAR_RESOURCES_URL": "", "MAR_JOBS_URL": jobs_base, "MAR_INDEX_URL": "",
+                "MAR_SERVICEBUS_ENABLED": "false",
+            })
+            wait_ready(resources_base, process)
+            return process
+
+        jobs, resources = start_jobs(), start_resources()
+
+        def restart_owners(during_outage):
+            nonlocal jobs, resources
+            stop_process(jobs)
+            during_outage()
+            stop_process(resources)
+            jobs, resources = start_jobs(), start_resources()
+
+        # Only the owners can use their tables. Only the index can use Qdrant.
+        env.update(MAR_JOBS_URL=jobs_base, MAR_RESOURCES_URL=resources_base, MAR_TABLE_ENDPOINT=unreachable_table)
+        wait_ready(index_base, start(args.api_binary, command=("index",), settings={"MAR_HTTP_ADDR": index_host}))
+        env.update(MAR_INDEX_URL=index_base, MAR_QDRANT_URL="http://127.0.0.1:1")
         wait_ready(base, start(args.api_binary))
-        run(base, partial(start, args.worker_binary))
+        run(base, index_base, resources_base, jobs_base, partial(start, args.worker_binary), restart_owners)
+
 
 
 if __name__ == "__main__":

@@ -116,7 +116,7 @@ func TestVideoComparisonRequiresBothFrameCitations(t *testing.T) {
 						if tenant != "tenant" || resourceID != "video" {
 							t.Fatalf("unexpected resource scope %q / %q", tenant, resourceID)
 						}
-						return storage.Resource{ResourceID: resourceID, ContentType: "video/webm", Status: storage.ResourceProcessed, FileSize: 4}
+						return storage.Resource{TenantID: tenant, ResourceID: resourceID, ContentType: "video/webm", Status: storage.ResourceProcessed, FileSize: 4}
 					}},
 					Objects: videoTestObjects{},
 					Extract: processing.HTTPExtractor{

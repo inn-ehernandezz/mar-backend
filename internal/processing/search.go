@@ -38,6 +38,12 @@ func (p *Pipeline) Search(ctx context.Context, tenant, query, resourceID string,
 }
 
 func (p *Pipeline) search(ctx context.Context, tenant, query, resourceID string, limit int, withContext bool) ([]Result, error) {
+	if err := storage.ValidateTenantID(tenant); err != nil {
+		return nil, err
+	}
+	if p.Index != nil {
+		return p.Index.Search(ctx, tenant, IndexSearch{Query: query, ResourceID: resourceID, Limit: limit, WithContext: withContext})
+	}
 	vectors, err := p.Embed.Embed(ctx, []string{query})
 	if err != nil {
 		return nil, failed("embedding_unavailable", err)

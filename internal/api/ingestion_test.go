@@ -51,11 +51,12 @@ func TestIngestionLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	tenant := "ingest-" + ids.New()
+	jobs := &ingestion.JobService{Store: tables.Jobs()}
 	service := &ingestion.Service{
-		Objects: objects, Resources: tables.Resources(), Jobs: tables.Jobs(), RawContainer: container,
+		Objects: objects, Resources: tables.Resources(), Jobs: jobs, RawContainer: container,
 	}
 	cfg.Server.MaxBodyBytes = 256 << 10
-	r := NewRouter(RouterDeps{Config: cfg, Logger: discardLogger(), Ingestion: service})
+	r := NewRouter(RouterDeps{Config: cfg, Logger: discardLogger(), Ingestion: service, JobService: jobs})
 	post := func(key, content string, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		var body bytes.Buffer
@@ -117,7 +118,7 @@ func TestIngestionLifecycle(t *testing.T) {
 	}
 
 	events := make(map[string]ingestion.Event)
-	err = service.Jobs.VisitPending(ctx, time.Now(), func(entry storage.OutboxEntry) error {
+	err = jobs.Store.VisitPending(ctx, time.Now(), func(entry storage.OutboxEntry) error {
 		if entry.TenantID != tenant {
 			return nil
 		}
@@ -126,7 +127,7 @@ func TestIngestionLifecycle(t *testing.T) {
 			return err
 		}
 		events[event.JobID] = event
-		return service.Jobs.MarkSent(ctx, entry)
+		return jobs.Store.MarkSent(ctx, entry)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -135,23 +136,24 @@ func TestIngestionLifecycle(t *testing.T) {
 		t.Fatalf("expected two publications, got %d", len(events))
 	}
 
-	page, err := service.Jobs.List(ctx, storage.JobQuery{TenantID: tenant})
+	page, err := jobs.Store.List(ctx, storage.JobQuery{TenantID: tenant})
 	if err != nil || len(page.Items) != 2 {
 		t.Fatalf("jobs list includes non-job entities or is incomplete: %+v, %v", page, err)
 	}
+	worker := &ingestion.Worker{Objects: objects, Resources: service.Resources, Jobs: jobs, RawContainer: container}
 	for _, job := range page.Items {
-		if reason, err := service.Process(ctx, events[job.JobID]); reason != "" || err != nil {
+		if reason, err := worker.Process(ctx, events[job.JobID]); reason != "" || err != nil {
 			t.Fatalf("process: %q, %v", reason, err)
 		}
-		if reason, err := service.Process(ctx, events[job.JobID]); reason != "" || err != nil {
+		if reason, err := worker.Process(ctx, events[job.JobID]); reason != "" || err != nil {
 			t.Fatalf("duplicate: %q, %v", reason, err)
 		}
 	}
-	job, err := service.Jobs.Get(ctx, tenant, first.JobID)
+	job, err := jobs.Get(ctx, tenant, first.JobID)
 	if err != nil || job.Status != storage.JobCompleted || job.Attempts != 1 || job.Progress != 100 || job.Pipeline != "document" {
 		t.Fatalf("completed job: %+v, %v", job, err)
 	}
-	job, err = service.Jobs.Get(ctx, tenant, second.JobID)
+	job, err = jobs.Get(ctx, tenant, second.JobID)
 	if err != nil || job.Status != storage.JobCancelled || job.Attempts != 0 {
 		t.Fatalf("cancelled job: %+v, %v", job, err)
 	}
@@ -160,12 +162,12 @@ func TestIngestionLifecycle(t *testing.T) {
 	}
 
 	retry := readSubmission(post("retry", "original to retry", http.StatusAccepted))
-	relay := &ingestion.Service{
-		Objects: failingReads{ObjectStore: objects}, Resources: service.Resources, Jobs: service.Jobs, RawContainer: container,
+	relay := &ingestion.Worker{
+		Objects: failingReads{ObjectStore: objects}, Resources: service.Resources, Jobs: jobs, RawContainer: container,
 	}
 	for attempt := int32(1); attempt <= 3; attempt++ {
 		var event ingestion.Event
-		err = service.Jobs.VisitPending(ctx, time.Now().Add(time.Minute), func(entry storage.OutboxEntry) error {
+		err = jobs.Store.VisitPending(ctx, time.Now().Add(time.Minute), func(entry storage.OutboxEntry) error {
 			if entry.TenantID != tenant {
 				return nil
 			}
@@ -178,7 +180,7 @@ func TestIngestionLifecycle(t *testing.T) {
 			if attempt > 1 && !entry.AvailableAt.After(time.Now()) {
 				t.Fatalf("retry available without backoff: %+v", entry)
 			}
-			return service.Jobs.MarkSent(ctx, entry)
+			return jobs.Store.MarkSent(ctx, entry)
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -188,7 +190,7 @@ func TestIngestionLifecycle(t *testing.T) {
 			t.Fatalf("attempt %d: %q, %v", attempt, reason, err)
 		}
 	}
-	failed, err := service.Jobs.Get(ctx, tenant, retry.JobID)
+	failed, err := jobs.Get(ctx, tenant, retry.JobID)
 	if err != nil || failed.Status != storage.JobFailed || failed.Attempts != 3 {
 		t.Fatalf("exhausted job: %+v, %v", failed, err)
 	}
@@ -196,13 +198,13 @@ func TestIngestionLifecycle(t *testing.T) {
 	// A duplicate outbox row must roll back the first action of the batch.
 	job.JobID = ids.New()
 	job.ETag = ""
-	_, err = service.Jobs.Enqueue(ctx, job, storage.OutboxEntry{
+	_, err = jobs.Store.Enqueue(ctx, job, storage.OutboxEntry{
 		TenantID: tenant, ID: first.JobID + ":1", Body: []byte("{}"), AvailableAt: time.Now(),
 	})
 	if !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("expected duplicate outbox conflict: %v", err)
 	}
-	if _, err := service.Jobs.Get(ctx, tenant, job.JobID); !errors.Is(err, storage.ErrNotFound) {
+	if _, err := jobs.Get(ctx, tenant, job.JobID); !errors.Is(err, storage.ErrNotFound) {
 		t.Fatalf("job survived a failed transaction: %v", err)
 	}
 }

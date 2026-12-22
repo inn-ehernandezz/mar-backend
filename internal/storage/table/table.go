@@ -59,18 +59,20 @@ type Config struct {
 
 	// TableResources and TableJobs are the table names. If they are
 	// empty the default values are applied.
-	TableResources string
-	TableJobs      string
+	TableResources   string
+	TableJobs        string
+	TableSubmissions string
 
 	RequestTimeout time.Duration
 }
 
 // Store holds the service client and builds the repositories.
 type Store struct {
-	service        *aztables.ServiceClient
-	timeout        time.Duration
-	resourcesTable string
-	jobsTable      string
+	service          *aztables.ServiceClient
+	timeout          time.Duration
+	resourcesTable   string
+	jobsTable        string
+	submissionsTable string
 }
 
 // New creates the Table Storage client from the configuration. It does not
@@ -115,10 +117,11 @@ func New(cfg Config) (*Store, error) {
 	}
 
 	return &Store{
-		service:        service,
-		timeout:        timeout,
-		resourcesTable: resourcesTable,
-		jobsTable:      jobsTable,
+		service:          service,
+		timeout:          timeout,
+		resourcesTable:   resourcesTable,
+		jobsTable:        jobsTable,
+		submissionsTable: cfg.TableSubmissions,
 	}, nil
 }
 
@@ -134,10 +137,23 @@ func (s *Store) Jobs() *JobRepository {
 
 // EnsureSchema creates the tables if they do not exist. It is idempotent.
 func (s *Store) EnsureSchema(ctx context.Context) error {
+	return s.ensureTables(ctx, s.resourcesTable, s.jobsTable)
+}
+
+// EnsureResourceSchema prepares the catalog and its submission journal.
+func (s *Store) EnsureResourceSchema(ctx context.Context) error {
+	return s.ensureTables(ctx, s.resourcesTable, s.submissionsTable)
+}
+
+// EnsureJobSchema prepares the job and outbox table.
+func (s *Store) EnsureJobSchema(ctx context.Context) error {
+	return s.ensureTables(ctx, s.jobsTable)
+}
+
+func (s *Store) ensureTables(ctx context.Context, names ...string) error {
 	c, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
-
-	for _, name := range []string{s.resourcesTable, s.jobsTable} {
+	for _, name := range names {
 		if _, err := s.service.CreateTable(c, name, nil); err != nil {
 			if isErrorCode(err, aztables.TableAlreadyExists) {
 				continue
@@ -171,20 +187,21 @@ var _ storage.ResourceRepository = (*ResourceRepository)(nil)
 
 // resourceEntity is the persisted representation of a resource.
 type resourceEntity struct {
-	PartitionKey  string `json:"PartitionKey"`
-	RowKey        string `json:"RowKey"`
-	TenantID      string `json:"TenantID"`
-	ResourceID    string `json:"ResourceID"`
-	FileName      string `json:"FileName"`
-	ContentType   string `json:"ContentType"`
-	FileSize      int64  `json:"FileSize"`
-	BlobPath      string `json:"BlobPath"`
-	ContentHash   string `json:"ContentHash"`
-	IndexVersion  string `json:"IndexVersion"`
-	Status        string `json:"Status"`
-	CreatedAt     string `json:"CreatedAt"`
-	UpdatedAt     string `json:"UpdatedAt"`
-	SchemaVersion int32  `json:"SchemaVersion"`
+	PartitionKey    string `json:"PartitionKey"`
+	RowKey          string `json:"RowKey"`
+	TenantID        string `json:"TenantID"`
+	ResourceID      string `json:"ResourceID"`
+	FileName        string `json:"FileName"`
+	ContentType     string `json:"ContentType"`
+	FileSize        int64  `json:"FileSize"`
+	BlobPath        string `json:"BlobPath"`
+	ContentHash     string `json:"ContentHash"`
+	IndexVersion    string `json:"IndexVersion"`
+	IndexGeneration string `json:"IndexGeneration,omitempty"`
+	Status          string `json:"Status"`
+	CreatedAt       string `json:"CreatedAt"`
+	UpdatedAt       string `json:"UpdatedAt"`
+	SchemaVersion   int32  `json:"SchemaVersion"`
 }
 
 // Create persists a new resource. If one with the same
@@ -315,20 +332,21 @@ func (r *ResourceRepository) List(ctx context.Context, q storage.ResourceQuery) 
 
 func toResourceEntity(res storage.Resource) resourceEntity {
 	return resourceEntity{
-		PartitionKey:  res.TenantID,
-		RowKey:        res.ResourceID,
-		TenantID:      res.TenantID,
-		ResourceID:    res.ResourceID,
-		FileName:      res.FileName,
-		ContentType:   res.ContentType,
-		FileSize:      res.FileSize,
-		BlobPath:      res.BlobPath,
-		ContentHash:   res.ContentHash,
-		IndexVersion:  res.IndexVersion,
-		Status:        string(res.Status),
-		CreatedAt:     formatTime(res.CreatedAt),
-		UpdatedAt:     formatTime(res.UpdatedAt),
-		SchemaVersion: int32(res.SchemaVersion),
+		PartitionKey:    res.TenantID,
+		RowKey:          res.ResourceID,
+		TenantID:        res.TenantID,
+		ResourceID:      res.ResourceID,
+		FileName:        res.FileName,
+		ContentType:     res.ContentType,
+		FileSize:        res.FileSize,
+		BlobPath:        res.BlobPath,
+		ContentHash:     res.ContentHash,
+		IndexVersion:    res.IndexVersion,
+		IndexGeneration: res.IndexGeneration,
+		Status:          string(res.Status),
+		CreatedAt:       formatTime(res.CreatedAt),
+		UpdatedAt:       formatTime(res.UpdatedAt),
+		SchemaVersion:   int32(res.SchemaVersion),
 	}
 }
 
@@ -348,18 +366,19 @@ func fromResourceEntityBytes(raw []byte) (storage.Resource, error) {
 	}
 
 	return storage.Resource{
-		TenantID:      e.TenantID,
-		ResourceID:    e.ResourceID,
-		FileName:      e.FileName,
-		ContentType:   e.ContentType,
-		FileSize:      e.FileSize,
-		BlobPath:      e.BlobPath,
-		ContentHash:   e.ContentHash,
-		IndexVersion:  e.IndexVersion,
-		Status:        storage.ResourceStatus(e.Status),
-		CreatedAt:     createdAt,
-		UpdatedAt:     updatedAt,
-		SchemaVersion: int(e.SchemaVersion),
+		TenantID:        e.TenantID,
+		ResourceID:      e.ResourceID,
+		FileName:        e.FileName,
+		ContentType:     e.ContentType,
+		FileSize:        e.FileSize,
+		BlobPath:        e.BlobPath,
+		ContentHash:     e.ContentHash,
+		IndexVersion:    e.IndexVersion,
+		IndexGeneration: e.IndexGeneration,
+		Status:          storage.ResourceStatus(e.Status),
+		CreatedAt:       createdAt,
+		UpdatedAt:       updatedAt,
+		SchemaVersion:   int(e.SchemaVersion),
 	}, nil
 }
 

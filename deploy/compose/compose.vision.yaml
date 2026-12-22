@@ -10,6 +10,7 @@ services:
       MAR_QDRANT_VISUAL_COLLECTION: visual_embeddings_siglip
       MAR_QDRANT_VISUAL_VECTOR_SIZE: "768"
   worker-documents: *vision-worker
+  index: *vision-worker
   worker-images: *vision-worker
   worker-audio: *vision-worker
   worker-video: *vision-worker

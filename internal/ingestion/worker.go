@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"mar-backend/internal/platform/ids"
+	"mar-backend/internal/platform/logging"
+	"mar-backend/internal/processing"
 	"mar-backend/internal/storage"
 )
 
@@ -22,18 +24,30 @@ const (
 
 var ErrBusy = errors.New("ingestion attempt is already running")
 
+// Worker verifies originals and runs format processing using Jobs for execution state.
+type Worker struct {
+	Objects      storage.ObjectStore
+	Resources    storage.ResourceIndexAccess
+	Originals    storage.OriginalReader
+	Jobs         JobOperations
+	RawContainer string
+	Processing   *processing.Pipeline
+}
+
 // Process handles one delivery. The returned reason sends the message to the
 // DLQ. An error leaves the delivery available for redelivery.
-func (s *Service) Process(ctx context.Context, event Event) (reason string, err error) {
+func (s *Worker) Process(ctx context.Context, event Event) (reason string, err error) {
 	return s.ProcessOnRoute(ctx, event, "")
 }
 
 // ProcessOnRoute validates a dedicated delivery against the stored job before claiming it.
 // The general queue also accepts legacy deliveries for specialized jobs.
-func (s *Service) ProcessOnRoute(ctx context.Context, event Event, route storage.OutboxRoute) (reason string, err error) {
+func (s *Worker) ProcessOnRoute(ctx context.Context, event Event, route storage.OutboxRoute) (reason string, err error) {
 	if !event.Valid() {
 		return "invalid_ingestion_event", nil
 	}
+	ctx = logging.WithRequestID(ctx, event.RequestID)
+	ctx = logging.WithJobID(ctx, event.JobID)
 	job, err := s.Jobs.Get(ctx, event.TenantID, event.JobID)
 	if errors.Is(err, storage.ErrNotFound) {
 		return "job_not_found", nil
@@ -98,7 +112,7 @@ func (s *Service) ProcessOnRoute(ctx context.Context, event Event, route storage
 			finish(&job, storage.JobFailed, "failed")
 			job.ErrorCode, job.ErrorMessage = failure, "The stored original could not be verified"
 		} else {
-			return "", s.retry(ctx, job, "storage_error")
+			return "", s.Jobs.Retry(ctx, job, "storage_error")
 		}
 	} else {
 		finish(&job, storage.JobCompleted, "original_verified")
@@ -109,7 +123,7 @@ func (s *Service) ProcessOnRoute(ctx context.Context, event Event, route storage
 	return failure, err
 }
 
-func (s *Service) verifyOriginal(ctx context.Context, job storage.Job) (pipeline, failure string, err error) {
+func (s *Worker) verifyOriginal(ctx context.Context, job storage.Job) (pipeline, failure string, err error) {
 	resource, err := s.Resources.Get(ctx, job.TenantID, job.ResourceID)
 	if errors.Is(err, storage.ErrNotFound) {
 		return "", "resource_not_found", err
@@ -117,7 +131,7 @@ func (s *Service) verifyOriginal(ctx context.Context, job storage.Job) (pipeline
 	if err != nil {
 		return "", "", err
 	}
-	source, err := s.Objects.Get(ctx, s.RawContainer, resource.BlobPath)
+	source, err := storage.OpenOriginal(ctx, s.Originals, s.Objects, s.RawContainer, resource)
 	if errors.Is(err, storage.ErrNotFound) {
 		return "", "original_not_found", err
 	}
@@ -144,20 +158,10 @@ func (s *Service) verifyOriginal(ctx context.Context, job storage.Job) (pipeline
 	}
 }
 
-func (s *Service) retry(ctx context.Context, job storage.Job, reason string) error {
-	job.LeaseUntil = nil
-	job.ErrorStage = job.Stage
-	job.Stage = "retry_scheduled"
-	job.ErrorCode, job.ErrorMessage = reason, "The job stage will be retried"
-	delay := 5 * time.Second * (1 << (job.Attempts - 1))
-	_, err := s.enqueue(ctx, job, job.Attempts+1, time.Now().Add(delay), "")
-	return err
-}
-
 // Relay publishes pending messages and recovers attempts interrupted by a
 // worker crash. Both operations can run safely in multiple worker replicas.
 type Relay struct {
-	Service *Service
+	Service *JobService
 	Publish func(context.Context, storage.OutboxEntry) error
 	Logger  *slog.Logger
 	Wake    <-chan struct{}
@@ -191,7 +195,7 @@ func (r Relay) Run(ctx context.Context) {
 
 func (r Relay) flush(ctx context.Context, now time.Time) error {
 	failedRoutes := make(map[storage.OutboxRoute]error)
-	err := r.Service.Jobs.VisitPending(ctx, now, func(event storage.OutboxEntry) error {
+	err := r.Service.Store.VisitPending(ctx, now, func(event storage.OutboxEntry) error {
 		if failedRoutes[event.Route] != nil {
 			return nil
 		}
@@ -202,7 +206,7 @@ func (r Relay) flush(ctx context.Context, now time.Time) error {
 			failedRoutes[event.Route] = err
 			return nil
 		}
-		if err := r.Service.Jobs.MarkSent(ctx, event); err != nil && !errors.Is(err, storage.ErrConflict) {
+		if err := r.Service.Store.MarkSent(ctx, event); err != nil && !errors.Is(err, storage.ErrConflict) {
 			r.Logger.Error("could not confirm publication", "event_id", event.ID, "error", err)
 		}
 		return nil
@@ -214,13 +218,13 @@ func (r Relay) flush(ctx context.Context, now time.Time) error {
 }
 
 func (r Relay) recover(ctx context.Context, now time.Time) error {
-	return r.Service.Jobs.VisitExpired(ctx, now, func(job storage.Job) error {
+	return r.Service.Store.VisitExpired(ctx, now, func(job storage.Job) error {
 		if !supportedJob(job.JobType) || job.Attempts < 1 {
 			return nil
 		}
 		var err error
 		if job.Attempts < maxAttempts {
-			err = r.Service.retry(ctx, job, "worker_lease_expired")
+			err = r.Service.Retry(ctx, job, "worker_lease_expired")
 		} else {
 			job.ErrorStage = job.Stage
 			finish(&job, storage.JobFailed, "failed")
@@ -238,7 +242,7 @@ func (r Relay) recover(ctx context.Context, now time.Time) error {
 // Service Bus can expire or dead-letter a message before it is claimed, for
 // example if Table Storage was unreachable across all broker deliveries.
 func (r Relay) republish(ctx context.Context, now time.Time) error {
-	return r.Service.Jobs.VisitUnclaimed(ctx, now.Add(-10*time.Minute), func(job storage.Job) error {
+	return r.Service.Store.VisitUnclaimed(ctx, now.Add(-10*time.Minute), func(job storage.Job) error {
 		if !supportedJob(job.JobType) || job.Attempts >= maxAttempts {
 			return nil
 		}

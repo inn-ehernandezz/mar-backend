@@ -52,7 +52,8 @@ type Pipeline struct {
 	VideoVision      bool
 	VisualCollection string
 	Objects          storage.ObjectStore
-	Resources        storage.ResourceRepository
+	Resources        storage.ResourceIndexAccess
+	Originals        storage.OriginalReader
 	Vectors          storage.TenantVectorStore
 	Extract          Extractor
 	Embed            Embedder
@@ -60,6 +61,7 @@ type Pipeline struct {
 	DerivedContainer string
 	Collection       string
 	ModelRevision    string
+	Index            *IndexClient
 }
 
 func (p *Pipeline) indexVersion(extractionVersion string) string {
@@ -96,6 +98,21 @@ func Supported(contentType string) bool {
 // Run checkpoints extraction and each embedding batch before moving to the
 // next dependency. Acknowledged and ambiguous Qdrant writes are safe to repeat.
 func (p *Pipeline) Run(ctx context.Context, resource storage.Resource, stage func(string, int32) error) error {
+	fragments, err := p.prepare(ctx, resource, stage)
+	if err != nil {
+		return err
+	}
+	version, _ := p.extraction(resource)
+	if err := p.writeIndex(ctx, resource, version, fragments, stage); err != nil {
+		return err
+	}
+	if err := stage("publishing", 95); err != nil {
+		return err
+	}
+	return p.publish(ctx, resource, p.indexVersion(version), "", nil)
+}
+
+func (p *Pipeline) extraction(resource storage.Resource) (string, string) {
 	media := MediaPipeline(resource.ContentType) != ""
 	image := SupportedImage(resource.ContentType)
 	extractionVersion, extractionStage := documentVersion, "extracting"
@@ -117,21 +134,35 @@ func (p *Pipeline) Run(ctx context.Context, resource storage.Resource, stage fun
 			extractionVersion = visualVideoVersion
 		}
 	}
-	indexVersion := p.indexVersion(extractionVersion)
-	root := checkpointRoot(resource, extractionVersion)
-	path := root + "/fragments.json"
+	return extractionVersion, extractionStage
+}
+
+// Prepare stores the extraction checkpoint for the index service to consume.
+func (p *Pipeline) Prepare(ctx context.Context, resource storage.Resource, stage func(string, int32) error) error {
+	_, err := p.prepare(ctx, resource, stage)
+	return err
+}
+
+func (p *Pipeline) prepare(ctx context.Context, resource storage.Resource, stage func(string, int32) error) ([]Fragment, error) {
+	if err := storage.ValidateTenantID(resource.TenantID); err != nil {
+		return nil, err
+	}
+	version, extractionStage := p.extraction(resource)
+	media := MediaPipeline(resource.ContentType) != ""
+	image := SupportedImage(resource.ContentType)
+	path := checkpointRoot(resource, version) + "/fragments.json"
 	if err := stage(extractionStage, 10); err != nil {
-		return err
+		return nil, err
 	}
 	var fragments []Fragment
 	hit, err := readCheckpoint(ctx, p.Objects, p.DerivedContainer, path, &fragments)
 	if err != nil {
-		return failed("extraction_checkpoint", err)
+		return nil, failed("extraction_checkpoint", err)
 	}
 	if !hit {
-		source, err := p.Objects.Get(ctx, p.RawContainer, resource.BlobPath)
+		source, err := storage.OpenOriginal(ctx, p.Originals, p.Objects, p.RawContainer, resource)
 		if err != nil {
-			return &Failure{"original_read_failed", errors.Is(err, storage.ErrNotFound), err}
+			return nil, &Failure{"original_read_failed", errors.Is(err, storage.ErrNotFound), err}
 		}
 		fragments, err = p.Extract.Extract(ctx, resource, source.Body)
 		_ = source.Body.Close()
@@ -153,9 +184,9 @@ func (p *Pipeline) Run(ctx context.Context, resource storage.Resource, stage fun
 					"image_integrity_error", "image_too_large", "truncated_image", "image_dimensions_exceeded", "invalid_image_format":
 					code = remote.Code
 				}
-				return &Failure{code, true, err}
+				return nil, &Failure{code, true, err}
 			}
-			return failed("extraction_unavailable", err)
+			return nil, failed("extraction_unavailable", err)
 		}
 		if err := validateFragments(fragments, media); err != nil {
 			code := "invalid_document_fragments"
@@ -164,16 +195,23 @@ func (p *Pipeline) Run(ctx context.Context, resource storage.Resource, stage fun
 			} else if image {
 				code = "invalid_image_fragments"
 			}
-			return &Failure{code, true, err}
+			return nil, &Failure{code, true, err}
 		}
 		if err := writeCheckpoint(ctx, p.Objects, p.DerivedContainer, path, fragments, &fragments); err != nil {
-			return failed("extraction_checkpoint", err)
+			return nil, failed("extraction_checkpoint", err)
 		}
 	}
 	if err := validateFragments(fragments, media); err != nil {
-		return failed("extraction_checkpoint", err)
+		return nil, failed("extraction_checkpoint", err)
 	}
+	return fragments, nil
+}
 
+func (p *Pipeline) writeIndex(ctx context.Context, resource storage.Resource, extractionVersion string, fragments []Fragment, stage func(string, int32) error) error {
+	media := MediaPipeline(resource.ContentType) != ""
+	indexVersion := p.indexVersion(extractionVersion)
+	root := checkpointRoot(resource, extractionVersion)
+	path := root + "/fragments.json"
 	for start := 0; start < len(fragments); start += batchSize {
 		end := min(start+batchSize, len(fragments))
 		batch := fragments[start:end]
@@ -263,13 +301,10 @@ func (p *Pipeline) Run(ctx context.Context, resource storage.Resource, stage fun
 		}
 	}
 
-	if err := stage("publishing", 95); err != nil {
-		return err
-	}
-	return p.publish(ctx, resource, indexVersion)
+	return nil
 }
 
-func (p *Pipeline) publish(ctx context.Context, resource storage.Resource, indexVersion string) error {
+func (p *Pipeline) publish(ctx context.Context, resource storage.Resource, indexVersion, generation string, authorize func(context.Context) error) error {
 	for range 5 {
 		current, err := p.Resources.Get(ctx, resource.TenantID, resource.ResourceID)
 		if err != nil {
@@ -278,10 +313,19 @@ func (p *Pipeline) publish(ctx context.Context, resource storage.Resource, index
 		if current.ContentHash != resource.ContentHash {
 			return &Failure{"resource_changed", true, errors.New("the resource original changed")}
 		}
-		if current.Status == storage.ResourceProcessed && current.IndexVersion == indexVersion {
+		if current.Status == storage.ResourceProcessed && current.IndexVersion == indexVersion && current.IndexGeneration >= generation {
 			return nil
 		}
+		if current.IndexGeneration > generation {
+			return &Failure{"index_publication_superseded", true, storage.ErrConflict}
+		}
+		if authorize != nil {
+			if err := authorize(ctx); err != nil {
+				return err
+			}
+		}
 		current.Status, current.IndexVersion = storage.ResourceProcessed, indexVersion
+		current.IndexGeneration = generation
 		_, err = p.Resources.Update(ctx, current, current.ETag)
 		if !errors.Is(err, storage.ErrConflict) {
 			if err != nil {

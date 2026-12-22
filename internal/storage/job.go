@@ -63,32 +63,32 @@ func ValidateJobTransition(from, to JobStatus) error {
 // Job is a processing job associated with a resource. It is a domain type: it
 // contains no SDK dependency.
 type Job struct {
-	TenantID      string
-	JobID         string
-	ResourceID    string
-	JobType       string
-	Status        JobStatus
-	Progress      int32
-	Attempts      int32
-	Stage         string
-	Pipeline      string
-	ErrorStage    string
-	CommitStarted bool
-	LeaseUntil    *time.Time
-	DispatchID    string
-	DispatchAt    *time.Time
-	RequestID     string
-	ErrorCode     string
-	ErrorMessage  string
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
-	StartedAt     *time.Time
-	CompletedAt   *time.Time
-	SchemaVersion int
+	TenantID      string     `json:"tenant_id"`
+	JobID         string     `json:"job_id"`
+	ResourceID    string     `json:"resource_id"`
+	JobType       string     `json:"job_type"`
+	Status        JobStatus  `json:"status"`
+	Progress      int32      `json:"progress"`
+	Attempts      int32      `json:"attempts"`
+	Stage         string     `json:"stage"`
+	Pipeline      string     `json:"pipeline"`
+	ErrorStage    string     `json:"error_stage"`
+	CommitStarted bool       `json:"commit_started"`
+	LeaseUntil    *time.Time `json:"lease_until"`
+	DispatchID    string     `json:"dispatch_id"`
+	DispatchAt    *time.Time `json:"dispatch_at"`
+	RequestID     string     `json:"request_id"`
+	ErrorCode     string     `json:"error_code"`
+	ErrorMessage  string     `json:"error_message"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
+	StartedAt     *time.Time `json:"started_at"`
+	CompletedAt   *time.Time `json:"completed_at"`
+	SchemaVersion int        `json:"schema_version"`
 	// ETag is the optimistic concurrency token. It is not part of the business
 	// logic: it is assigned by the storage and required in conditional
 	// updates.
-	ETag string
+	ETag string `json:"etag"`
 }
 
 // Validate checks the required fields of a job.

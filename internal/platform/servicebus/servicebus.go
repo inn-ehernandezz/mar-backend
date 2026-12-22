@@ -72,7 +72,7 @@ func (b *Bus) Publish(ctx context.Context, entry storage.OutboxEntry) error {
 	}, nil)
 }
 
-func (b *Bus) Consume(ctx context.Context, service *ingestion.Service, logger *slog.Logger) error {
+func (b *Bus) Consume(ctx context.Context, worker *ingestion.Worker, logger *slog.Logger) error {
 	receiver, err := b.client.NewReceiverForQueue(b.receiveQueue, nil)
 	if err != nil {
 		return err
@@ -93,13 +93,13 @@ func (b *Bus) Consume(ctx context.Context, service *ingestion.Service, logger *s
 			continue
 		}
 		for _, message := range messages {
-			handle(ctx, receiver, message, service, b.workerRoute, logger)
+			handle(ctx, receiver, message, worker, b.workerRoute, logger)
 		}
 	}
 	return nil
 }
 
-func handle(ctx context.Context, receiver *azservicebus.Receiver, message *azservicebus.ReceivedMessage, service *ingestion.Service, route storage.OutboxRoute, logger *slog.Logger) {
+func handle(ctx context.Context, receiver *azservicebus.Receiver, message *azservicebus.ReceivedMessage, worker *ingestion.Worker, route storage.OutboxRoute, logger *slog.Logger) {
 	var event ingestion.Event
 	reason := "invalid_ingestion_event"
 	var processErr error
@@ -127,7 +127,7 @@ func handle(ctx context.Context, receiver *azservicebus.Receiver, message *azser
 				}
 			}
 		}()
-		reason, processErr = service.ProcessOnRoute(processCtx, event, route)
+		reason, processErr = worker.ProcessOnRoute(processCtx, event, route)
 		cancel()
 		<-renewed
 	}

@@ -16,16 +16,33 @@ services:
   api:
     environment:
       <<: *document-settings
+      MAR_INDEX_URL: http://index:8080
+    depends_on:
+      index:
+        condition: service_healthy
+
+  resources:
+    environment:
+      <<: *document-settings
+
+  jobs:
+    environment:
       MAR_SERVICEBUS_ENABLED: "true"
+      MAR_SERVICEBUS_QUEUE_DOCUMENTS: documents
+      MAR_SERVICEBUS_QUEUE_IMAGES: images
+      MAR_SERVICEBUS_QUEUE_AUDIO: audio
+      MAR_SERVICEBUS_QUEUE_VIDEO: video
+
+  index:
+    environment:
+      <<: *document-settings
 
   worker: &index-worker
     environment:
       <<: *document-settings
-      MAR_QDRANT_URL: http://qdrant:6334
+      MAR_INDEX_URL: http://index:8080
     depends_on:
-      qdrant:
-        condition: service_healthy
-      api:
+      index:
         condition: service_healthy
 
   worker-documents: *index-worker

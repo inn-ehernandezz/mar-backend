@@ -21,7 +21,7 @@ func isIndexJob(kind string) bool {
 	return kind == documentJobType || kind == transcriptJobType || kind == imageJobType
 }
 
-func (s *Service) processIndex(ctx context.Context, job storage.Job, attempt int32) (string, error) {
+func (s *Worker) processIndex(ctx context.Context, job storage.Job, attempt int32) (string, error) {
 	if s.Processing == nil {
 		return "", errors.New("worker without text processing enabled")
 	}
@@ -72,7 +72,7 @@ func (s *Service) processIndex(ctx context.Context, job storage.Job, attempt int
 	}()
 	resource, runErr := s.Resources.Get(workCtx, job.TenantID, job.ResourceID)
 	if runErr == nil {
-		runErr = s.Processing.Run(workCtx, resource, func(stage string, progress int32) error {
+		runErr = s.Processing.RunJob(workCtx, job, resource, func(stage string, progress int32) error {
 			return state.update(workCtx, stage, progress)
 		})
 	} else if errors.Is(runErr, storage.ErrNotFound) {
@@ -109,7 +109,7 @@ func (s *Service) processIndex(ctx context.Context, job storage.Job, attempt int
 		code = kind + "_timeout"
 	}
 	if !permanent && attempt < maxAttempts {
-		return "", s.retry(ctx, job, code)
+		return "", s.Jobs.Retry(ctx, job, code)
 	}
 	job.ErrorStage = job.Stage
 	finish(&job, storage.JobFailed, "failed")
@@ -120,7 +120,7 @@ func (s *Service) processIndex(ctx context.Context, job storage.Job, attempt int
 
 type indexAttempt struct {
 	mu      sync.Mutex
-	service *Service
+	service *Worker
 	job     storage.Job
 }
 

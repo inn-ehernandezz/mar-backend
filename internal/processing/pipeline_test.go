@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"testing"
+	"time"
 
 	"mar-backend/internal/storage"
 )
@@ -326,9 +327,33 @@ func TestReindexUsesNewTranscriptAndKeepsLegacySearchUntilPublish(t *testing.T) 
 			if err != nil || len(hits) != 1 || hits[0].Text != "old first old second" || *hits[0].EndMS != 2000 {
 				t.Fatalf("legacy transcript context: %v, %v", hits, err)
 			}
-			if err := pipeline.Run(ctx, resource, func(string, int32) error { return nil }); err != nil {
+			job := storage.Job{TenantID: resource.TenantID, ResourceID: resource.ResourceID, JobID: "job", Attempts: 1, CreatedAt: time.Unix(1, 0)}
+			if err := pipeline.Prepare(ctx, resource, func(string, int32) error { return nil }); err != nil {
 				t.Fatal(err)
 			}
+			allowed := func(context.Context) error { return nil }
+			index.failPut = true
+			assertFailure(t, pipeline.StageIndex(ctx, job, resource), "index_unavailable")
+			assertFailure(t, pipeline.PublishIndex(ctx, job, resource, allowed), "index_receipt_missing")
+			hits, err = search.Search(ctx, resource.TenantID, "words", resource.ResourceID, 10)
+			if err != nil || len(hits) != 1 || hits[0].Text != "old first old second" {
+				t.Fatalf("failed reindex hid legacy evidence: %v, %v", hits, err)
+			}
+			index.failPut = false
+			if err := pipeline.StageIndex(ctx, job, resource); err != nil {
+				t.Fatal(err)
+			}
+			if err := pipeline.PublishIndex(ctx, job, resource, func(context.Context) error { return context.Canceled }); !errors.Is(err, context.Canceled) {
+				t.Fatalf("unauthorized publication: %v", err)
+			}
+			hits, err = search.Search(ctx, resource.TenantID, "words", resource.ResourceID, 10)
+			if err != nil || len(hits) != 1 || hits[0].Text != "old first old second" {
+				t.Fatalf("staged reindex became visible before publication: %v, %v", hits, err)
+			}
+			if err := pipeline.PublishIndex(ctx, job, resource, allowed); err != nil {
+				t.Fatal(err)
+			}
+			assertFailure(t, pipeline.publish(ctx, resource, resource.IndexVersion, "", nil), "index_publication_superseded")
 			hits, err = search.Search(ctx, resource.TenantID, "words", resource.ResourceID, 10)
 			if err != nil || extractCalls != 1 || len(hits) != 1 || hits[0].Text != "updated transcription" ||
 				*hits[0].StartMS != start || *hits[0].EndMS != end ||

@@ -41,7 +41,7 @@ func (deps RouterDeps) indexResource(c *gin.Context) {
 }
 
 func (deps RouterDeps) searchDocuments(c *gin.Context) {
-	if deps.Ingestion == nil || deps.Ingestion.Processing == nil {
+	if deps.Processing == nil {
 		respondError(c, deps.Logger, apierr.Unavailable("document search is disabled"))
 		return
 	}
@@ -71,7 +71,7 @@ func (deps RouterDeps) searchDocuments(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	results, err := deps.Ingestion.Processing.Search(ctx, logging.TenantID(ctx), query, strings.ToLower(request.ResourceID), limit)
+	results, err := deps.Processing.Search(ctx, logging.TenantID(ctx), query, strings.ToLower(request.ResourceID), limit)
 	if err != nil {
 		respondError(c, deps.Logger, apierr.Unavailable("document search is unavailable").Wrap(err))
 		return

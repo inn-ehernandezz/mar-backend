@@ -9,6 +9,7 @@ import (
 	"mar-backend/internal/platform/config"
 	"mar-backend/internal/platform/health"
 	"mar-backend/internal/platform/storefactory"
+	"mar-backend/internal/processing"
 	"mar-backend/internal/storage"
 	"mar-backend/internal/storage/blob"
 	"mar-backend/internal/storage/qdrant"
@@ -22,21 +23,35 @@ import (
 type dependencies struct {
 	Blob   *blob.Store
 	Table  *table.Store
-	Qdrant *qdrant.Store
+	Qdrant storage.TenantVectorStore
 }
 
-// buildDependencies builds the adapters and registers the availability checks.
-// An error here only reflects incoherent configuration (for example,
-// incomplete credentials already detected in config.Validate): the mere
-// unavailability of a remote service does not prevent startup, because the
-// clients are lazy and the state is reflected in /health/ready.
-func buildDependencies(cfg config.Config, checks *health.Registry) (*dependencies, error) {
-	blobStore, tableStore, err := storefactory.New(cfg)
-	if err != nil {
-		return nil, err
+// buildDependencies creates only the adapters needed by the selected role.
+func buildDependencies(cfg config.Config, role string, checks *health.Registry) (*dependencies, error) {
+	deps := &dependencies{}
+	var err error
+	if role != "jobs" {
+		deps.Blob, err = storefactory.NewBlob(cfg)
+		if err != nil {
+			return nil, err
+		}
+		checks.Register(health.Check{Name: "blob", Fn: deps.Blob.Ping})
 	}
-
-	vectorStore, err := qdrant.New(qdrant.Config{
+	if role == "jobs" || role == "resources" || cfg.JobsURL == "" {
+		deps.Table, err = storefactory.NewTable(cfg)
+		if err != nil {
+			return nil, err
+		}
+		checks.Register(health.Check{Name: "table", Fn: deps.Table.Ping})
+	}
+	if role == "jobs" || role == "resources" {
+		return deps, nil
+	}
+	if cfg.Processing.IndexURL != "" {
+		checks.Register(health.Check{Name: "index", Fn: processing.NewIndexClient(cfg.Processing.IndexURL).Ping})
+		return deps, nil
+	}
+	raw, err := qdrant.New(qdrant.Config{
 		URL:            cfg.Qdrant.URL,
 		APIKey:         cfg.Qdrant.APIKey,
 		UseTLS:         cfg.Qdrant.UseTLS,
@@ -46,37 +61,50 @@ func buildDependencies(cfg config.Config, checks *health.Registry) (*dependencie
 		return nil, fmt.Errorf("vector storage: %w", err)
 	}
 
-	// The three persistence dependencies of Phase 2 are mandatory: if one does
-	// not respond, the service is degraded and /health/ready returns 503.
-	checks.Register(
-		health.Check{Name: "qdrant", Fn: vectorStore.Ping},
-		health.Check{Name: "blob", Fn: blobStore.Ping},
-		health.Check{Name: "table", Fn: tableStore.Ping},
-	)
-
-	return &dependencies{Blob: blobStore, Table: tableStore, Qdrant: vectorStore}, nil
+	deps.Qdrant = storage.NewTenantStore(raw)
+	checks.Register(health.Check{Name: "qdrant", Fn: deps.Qdrant.Ping})
+	return deps, nil
 }
 
-// ensureStorage prepares the local persistent resources idempotently: Blob
-// containers, Table tables and Qdrant collections. Failures do not abort
-// startup (the availability probe will reflect them) and an existing
-// incompatible resource is never deleted or modified.
-func ensureStorage(ctx context.Context, cfg config.Config, deps *dependencies, logger *slog.Logger) {
-	for _, container := range []string{
-		cfg.Blob.ContainerRaw,
+// ensureStorage initializes owned tables, containers and collections. The
+// Resources and Jobs listeners require their schemas before accepting writes.
+func ensureStorage(ctx context.Context, cfg config.Config, role string, deps *dependencies, logger *slog.Logger) error {
+	switch role {
+	case "jobs":
+		return deps.Table.EnsureJobSchema(ctx)
+	case "resources":
+		if err := deps.Table.EnsureResourceSchema(ctx); err != nil {
+			return err
+		}
+		return deps.Blob.EnsureContainer(ctx, cfg.Blob.ContainerRaw)
+	}
+	containers := []string{
 		cfg.Blob.ContainerDerived,
 		cfg.Blob.ContainerFrames,
 		cfg.Blob.ContainerTranscripts,
-	} {
+	}
+	if cfg.ResourcesURL == "" {
+		containers = append(containers, cfg.Blob.ContainerRaw)
+	}
+	if role == "api" && cfg.ResourcesURL != "" {
+		// In the split topology the index service initializes the derived containers.
+		containers = nil
+	}
+	for _, container := range containers {
 		if err := deps.Blob.EnsureContainer(ctx, container); err != nil {
 			logger.Error("could not prepare the Blob Storage container",
 				slog.String("container", container), slog.String("error", err.Error()))
 		}
 	}
 
-	if err := deps.Table.EnsureSchema(ctx); err != nil {
-		logger.Error("could not prepare the Table Storage schema",
-			slog.String("error", err.Error()))
+	if deps.Table != nil {
+		if err := deps.Table.EnsureSchema(ctx); err != nil {
+			logger.Error("could not prepare the Table Storage schema",
+				slog.String("error", err.Error()))
+		}
+	}
+	if deps.Qdrant == nil {
+		return nil
 	}
 
 	// Text collection: BGE-M3, 1024-dimensional dense vector, cosine.
@@ -113,6 +141,7 @@ func ensureStorage(ctx context.Context, cfg config.Config, deps *dependencies, l
 		logger.Warn("visual vector collection skipped: MAR_QDRANT_VISUAL_VECTOR_SIZE is not defined",
 			slog.String("collection", cfg.Qdrant.VisualCollection))
 	}
+	return nil
 }
 
 // payloadIndexes returns the payload indexes common to the MAR collections:

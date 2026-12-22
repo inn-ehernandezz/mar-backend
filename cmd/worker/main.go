@@ -38,7 +38,13 @@ func run() error {
 	logger := logging.New(logging.Config{
 		Level: cfg.Log.Level, Format: cfg.Log.Format, ServiceName: cfg.ServiceName + "-worker", Env: cfg.Env,
 	}, os.Stdout)
-	objects, tables, err := storefactory.New(cfg)
+	if (cfg.ResourcesURL == "") != (cfg.JobsURL == "") {
+		return fmt.Errorf("MAR_RESOURCES_URL and MAR_JOBS_URL must be configured together")
+	}
+	if cfg.ResourcesURL != "" && cfg.Processing.Enabled && cfg.Processing.IndexURL == "" {
+		return fmt.Errorf("the split processing worker requires MAR_INDEX_URL")
+	}
+	objects, err := storefactory.NewBlob(cfg)
 	if err != nil {
 		return err
 	}
@@ -54,24 +60,43 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	service := &ingestion.Service{
-		Objects: objects, Resources: tables.Resources(), Jobs: tables.Jobs(), RawContainer: cfg.Blob.ContainerRaw,
-	}
-	if cfg.Processing.Enabled {
-		index, err := qdrant.New(qdrant.Config{
-			URL: cfg.Qdrant.URL, APIKey: cfg.Qdrant.APIKey, UseTLS: cfg.Qdrant.UseTLS,
-			RequestTimeout: cfg.Qdrant.RequestTimeout,
-		})
+	service := &ingestion.Worker{Objects: objects, RawContainer: cfg.Blob.ContainerRaw}
+	var catalog storage.ResourceIndexAccess
+	var owner *ingestion.JobService
+	if cfg.JobsURL != "" {
+		service.Jobs = ingestion.JobClient{OwnerClient: ingestion.NewOwnerClient(cfg.JobsURL)}
+		resources := ingestion.ResourceClient{OwnerClient: ingestion.NewOwnerClient(cfg.ResourcesURL)}
+		catalog, service.Originals = resources, resources
+	} else {
+		tables, err := storefactory.NewTable(cfg)
 		if err != nil {
 			return err
 		}
-		defer index.Close()
-		vectors := storage.NewTenantStore(index)
-		service.Processing = processing.FromConfig(cfg, objects, service.Resources, vectors)
+		owner = &ingestion.JobService{Store: tables.Jobs()}
+		service.Jobs = owner
+		catalog = tables.Resources()
+	}
+	service.Resources = catalog
+
+	if cfg.Processing.Enabled {
+		var vectors storage.TenantVectorStore
+		if cfg.Processing.IndexURL == "" {
+			index, err := qdrant.New(qdrant.Config{
+				URL: cfg.Qdrant.URL, APIKey: cfg.Qdrant.APIKey, UseTLS: cfg.Qdrant.UseTLS,
+				RequestTimeout: cfg.Qdrant.RequestTimeout,
+			})
+			if err != nil {
+				return err
+			}
+			defer index.Close()
+			vectors = storage.NewTenantStore(index)
+		}
+		service.Processing = processing.FromConfig(cfg, objects, catalog, vectors)
+		service.Processing.Originals = service.Originals
 	}
 	var workers sync.WaitGroup
-	if cfg.Bus.WorkerRoute == "" {
-		relay := ingestion.Relay{Service: service, Publish: bus.Publish, Logger: logger}
+	if owner != nil && cfg.Bus.WorkerRoute == "" {
+		relay := ingestion.Relay{Service: owner, Publish: bus.Publish, Logger: logger}
 		workers.Go(func() { relay.Run(ctx) })
 	}
 

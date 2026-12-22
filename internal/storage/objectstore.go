@@ -85,3 +85,19 @@ type ListResult struct {
 	// more results.
 	Continuation string
 }
+
+// OriginalReader opens the original associated with a tenant-owned resource.
+type OriginalReader interface {
+	OpenOriginal(context.Context, string, string) (ObjectReader, error)
+}
+
+// OpenOriginal uses the owner contract when configured, or the embedded store.
+func OpenOriginal(ctx context.Context, owner OriginalReader, objects ObjectStore, container string, resource Resource) (ObjectReader, error) {
+	if err := ValidateTenantID(resource.TenantID); err != nil {
+		return ObjectReader{}, err
+	}
+	if owner != nil {
+		return owner.OpenOriginal(ctx, resource.TenantID, resource.ResourceID)
+	}
+	return objects.Get(ctx, container, resource.BlobPath)
+}

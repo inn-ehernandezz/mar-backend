@@ -23,7 +23,7 @@ func (p *Pipeline) InspectPhoto(ctx context.Context, resource storage.Resource, 
 	if !ok {
 		return PhotoObservation{}, errors.New("the visual analyzer is not configured")
 	}
-	blob, err := p.Objects.Get(ctx, p.RawContainer, resource.BlobPath)
+	blob, err := storage.OpenOriginal(ctx, p.Originals, p.Objects, p.RawContainer, resource)
 	if err != nil {
 		return PhotoObservation{}, err
 	}

@@ -1,0 +1,87 @@
+openapi: 3.0.3
+info:
+  title: MAR private index API
+  version: 1.0.0
+  description: Private transport between the API, media workers and the index service.
+paths:
+  /internal/v1/index/search:
+    parameters: [{$ref: "./openapi.yaml#/components/parameters/TenantID"}]
+    post:
+      operationId: searchIndex
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [query, limit]
+              properties:
+                query: {type: string, minLength: 1, maxLength: 1000}
+                resource_id: {type: string, description: A resource UUID, or empty for a tenant-wide search.}
+                limit: {type: integer, minimum: 1, maximum: 50}
+                with_context: {type: boolean, default: false}
+      responses:
+        "200":
+          description: Published index results
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items: {$ref: "./openapi.yaml#/components/schemas/SearchHit"}
+        "400": {$ref: "./openapi.yaml#/components/responses/InvalidArgument"}
+        "401": {$ref: "./openapi.yaml#/components/responses/TenantRequired"}
+        "503": {$ref: "./openapi.yaml#/components/responses/StorageUnavailable"}
+  /internal/v1/index/stage:
+    parameters: [{$ref: "./openapi.yaml#/components/parameters/TenantID"}]
+    post:
+      operationId: stageIndex
+      requestBody: {$ref: "#/components/requestBodies/IndexCommand"}
+      responses:
+        "200": {$ref: "#/components/responses/IndexCommandAccepted"}
+        "400": {$ref: "./openapi.yaml#/components/responses/InvalidArgument"}
+        "401": {$ref: "./openapi.yaml#/components/responses/TenantRequired"}
+        "404": {$ref: "./openapi.yaml#/components/responses/NotFound"}
+        "409": {$ref: "./openapi.yaml#/components/responses/Conflict"}
+        "503": {$ref: "./openapi.yaml#/components/responses/StorageUnavailable"}
+  /internal/v1/index/publish:
+    parameters: [{$ref: "./openapi.yaml#/components/parameters/TenantID"}]
+    post:
+      operationId: publishIndex
+      requestBody: {$ref: "#/components/requestBodies/IndexCommand"}
+      responses:
+        "200": {$ref: "#/components/responses/IndexCommandAccepted"}
+        "400": {$ref: "./openapi.yaml#/components/responses/InvalidArgument"}
+        "401": {$ref: "./openapi.yaml#/components/responses/TenantRequired"}
+        "404": {$ref: "./openapi.yaml#/components/responses/NotFound"}
+        "409": {$ref: "./openapi.yaml#/components/responses/Conflict"}
+        "422":
+          description: Permanent publication failure, such as a superseded generation
+          content:
+            application/json:
+              schema: {$ref: "./openapi.yaml#/components/schemas/Error"}
+        "503": {$ref: "./openapi.yaml#/components/responses/StorageUnavailable"}
+components:
+  requestBodies:
+    IndexCommand:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [job_id, resource_id, attempt]
+            properties:
+              job_id: {type: string, format: uuid}
+              resource_id: {type: string, format: uuid}
+              attempt: {type: integer, minimum: 1}
+  responses:
+    IndexCommandAccepted:
+      description: Operation completed for the current attempt
+      content:
+        application/json:
+          schema: {type: object, additionalProperties: false}

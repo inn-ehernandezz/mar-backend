@@ -9,6 +9,19 @@ import (
 )
 
 func New(cfg config.Config) (*blob.Store, *table.Store, error) {
+	objects, err := NewBlob(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	tables, err := NewTable(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return objects, tables, nil
+}
+
+// NewBlob constructs the object storage adapter.
+func NewBlob(cfg config.Config) (*blob.Store, error) {
 	objects, err := blob.New(blob.Config{
 		ConnectionString: cfg.Blob.ConnectionString,
 		Endpoint:         cfg.Blob.Endpoint,
@@ -17,8 +30,13 @@ func New(cfg config.Config) (*blob.Store, *table.Store, error) {
 		RequestTimeout:   cfg.Blob.RequestTimeout,
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("object storage: %w", err)
+		return nil, fmt.Errorf("object storage: %w", err)
 	}
+	return objects, nil
+}
+
+// NewTable constructs the table storage adapter.
+func NewTable(cfg config.Config) (*table.Store, error) {
 	tables, err := table.New(table.Config{
 		ConnectionString: cfg.Table.ConnectionString,
 		Endpoint:         cfg.Table.Endpoint,
@@ -26,10 +44,11 @@ func New(cfg config.Config) (*blob.Store, *table.Store, error) {
 		AccountKey:       cfg.Table.AccountKey,
 		TableResources:   cfg.Table.TableResources,
 		TableJobs:        cfg.Table.TableJobs,
+		TableSubmissions: cfg.Table.TableSubmissions,
 		RequestTimeout:   cfg.Table.RequestTimeout,
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("table storage: %w", err)
+		return nil, fmt.Errorf("table storage: %w", err)
 	}
-	return objects, tables, nil
+	return tables, nil
 }

@@ -13,12 +13,11 @@ import (
 	"mar-backend/internal/platform/config"
 	"mar-backend/internal/platform/ids"
 	"mar-backend/internal/platform/logging"
+	"mar-backend/internal/storage"
 )
 
 // HeaderRequestID is the correlation header, for both input and output.
 const HeaderRequestID = "X-Request-ID"
-
-const maxTenantLen = 128
 
 // RequestIDMiddleware resolves the request identifier: it reuses the input one
 // if it is a valid UUID and, otherwise, generates a new one. The value is
@@ -134,18 +133,5 @@ func levelForStatus(status int) slog.Level {
 // validTenant accepts short tenant identifiers without characters that could be
 // injected into storage paths.
 func validTenant(s string) bool {
-	if len(s) == 0 || len(s) > maxTenantLen {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		switch ch := s[i]; {
-		case ch >= 'a' && ch <= 'z',
-			ch >= 'A' && ch <= 'Z',
-			ch >= '0' && ch <= '9',
-			ch == '-', ch == '_', ch == '.':
-		default:
-			return false
-		}
-	}
-	return true
+	return storage.ValidateTenantID(s) == nil
 }
