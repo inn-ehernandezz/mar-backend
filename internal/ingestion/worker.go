@@ -25,6 +25,12 @@ var ErrBusy = errors.New("ingestion attempt is already running")
 // Process handles one delivery. The returned reason sends the message to the
 // DLQ. An error leaves the delivery available for redelivery.
 func (s *Service) Process(ctx context.Context, event Event) (reason string, err error) {
+	return s.ProcessOnRoute(ctx, event, "")
+}
+
+// ProcessOnRoute validates a dedicated delivery against the stored job before claiming it.
+// The general queue also accepts legacy deliveries for specialized jobs.
+func (s *Service) ProcessOnRoute(ctx context.Context, event Event, route storage.OutboxRoute) (reason string, err error) {
 	if !event.Valid() {
 		return "invalid_ingestion_event", nil
 	}
@@ -37,6 +43,9 @@ func (s *Service) Process(ctx context.Context, event Event) (reason string, err 
 	}
 	if job.ResourceID != event.ResourceID || !supportedJob(job.JobType) {
 		return "event_job_mismatch", nil
+	}
+	if route != "" && route != jobRoute(job) {
+		return "event_route_mismatch", nil
 	}
 	if job.Status.IsTerminal() {
 		if job.Status == storage.JobFailed && event.Attempt == job.Attempts {
@@ -181,19 +190,27 @@ func (r Relay) Run(ctx context.Context) {
 }
 
 func (r Relay) flush(ctx context.Context, now time.Time) error {
-	return r.Service.Jobs.VisitPending(ctx, now, func(event storage.OutboxEntry) error {
+	failedRoutes := make(map[storage.OutboxRoute]error)
+	err := r.Service.Jobs.VisitPending(ctx, now, func(event storage.OutboxEntry) error {
+		if failedRoutes[event.Route] != nil {
+			return nil
+		}
 		sendCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		defer cancel()
 		if err := r.Publish(sendCtx, event); err != nil {
-			// Stop this sweep on a transport failure. All pending rows remain
-			// available and the next sweep restarts after the poll interval.
-			return err
+			// Keep the row pending and let other destinations make progress.
+			failedRoutes[event.Route] = err
+			return nil
 		}
 		if err := r.Service.Jobs.MarkSent(ctx, event); err != nil && !errors.Is(err, storage.ErrConflict) {
 			r.Logger.Error("could not confirm publication", "event_id", event.ID, "error", err)
 		}
 		return nil
 	})
+	for _, publishErr := range failedRoutes {
+		err = errors.Join(err, publishErr)
+	}
+	return err
 }
 
 func (r Relay) recover(ctx context.Context, now time.Time) error {

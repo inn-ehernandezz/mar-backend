@@ -21,7 +21,10 @@ func FromConfig(cfg config.Config, objects storage.ObjectStore, resources storag
 		RawContainer: cfg.Blob.ContainerRaw, DerivedContainer: cfg.Blob.ContainerDerived,
 		Collection: cfg.Qdrant.TextCollection, ModelRevision: cfg.Processing.ModelRevision,
 		Extract: HTTPExtractor{
-			URL: cfg.Processing.ExtractorURL, Client: &http.Client{},
+			URL:              cfg.Processing.ExtractorURL,
+			DocumentURL:      cfg.Processing.DocumentExtractorURL,
+			VideoURL:         cfg.Processing.VideoExtractorURL,
+			Client:           &http.Client{},
 			MaxResponseBytes: checkpointLimit,
 		},
 		Embed: HTTPEmbedder{

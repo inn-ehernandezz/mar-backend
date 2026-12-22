@@ -142,7 +142,7 @@ services:
       - "127.0.0.1:5300:5300"
     networks: [mar]
 
-  worker:
+  worker: &ingestion-worker
     profiles: [messaging]
     image: mar-backend/api:dev
     entrypoint: ["/usr/local/bin/mar-worker"]
@@ -152,10 +152,26 @@ services:
         condition: service_healthy
       servicebus:
         condition: service_started
-    environment:
+    environment: &ingestion-worker-environment
       <<: [*local-storage, *local-bus]
       MAR_SERVICEBUS_ENABLED: "true"
     networks: [mar]
+
+  worker-documents:
+    <<: *ingestion-worker
+    profiles: [documents]
+    environment:
+      <<: *ingestion-worker-environment
+      MAR_WORKER_ROUTE: documents
+      MAR_SERVICEBUS_MAX_CONCURRENT: "${MAR_DOCUMENT_WORKER_CONCURRENCY:-1}"
+
+  worker-video:
+    <<: *ingestion-worker
+    profiles: [documents]
+    environment:
+      <<: *ingestion-worker-environment
+      MAR_WORKER_ROUTE: video
+      MAR_SERVICEBUS_MAX_CONCURRENT: "${MAR_VIDEO_WORKER_CONCURRENCY:-1}"
 
 volumes:
   qdrant-data:

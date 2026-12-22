@@ -107,6 +107,9 @@ func run() error {
 		}
 	}
 	if cfg.Bus.Enabled {
+		if cfg.Bus.WorkerRoute != "" {
+			return errors.New("MAR_WORKER_ROUTE is only supported by mar-worker")
+		}
 		bus, err := servicebus.New(cfg.Bus)
 		if err != nil {
 			return fmt.Errorf("Azure Service Bus: %w", err)

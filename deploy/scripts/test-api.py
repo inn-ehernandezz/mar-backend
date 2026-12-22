@@ -3,9 +3,11 @@
 import argparse
 import hashlib
 from contextlib import ExitStack
+from functools import partial
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
+from pathlib import Path
 from subprocess import Popen, TimeoutExpired
 from threading import Thread
 from time import monotonic, sleep
@@ -16,21 +18,30 @@ from uuid import uuid4
 
 CSV = b"id_venta,unidades\nV0003,2\n"
 ROW = "id_venta: V0003 | unidades: 2"
+VIDEO = (Path(__file__).resolve().parents[1] / "evaluation" / "gate.mp4").read_bytes()
 
 
 class InferenceFixture(BaseHTTPRequestHandler):
-    extractions = 0
+    def __init__(self, *args, role):
+        self.role = role
+        super().__init__(*args)
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
         status = 200
-        if self.path == "/extract" and body == CSV:
-            type(self).extractions += 1
-            if self.extractions == 1:
+        if self.role == "documents" and self.path == "/extract" and body == CSV:
+            self.server.extractions += 1
+            if self.server.extractions == 1:
                 status, result = 503, {"error": "temporary extractor failure"}
             else:
                 result = {"fragments": [{"text": ROW, "cells": "row 2"}]}
-        elif self.path == "/v1/embeddings":
+        elif self.role == "video" and self.path == "/transcribe" and body == VIDEO:
+            self.server.extractions += 1
+            if self.server.extractions == 1:
+                status, result = 503, {"error": "temporary video extractor failure"}
+            else:
+                result = {"fragments": [{"text": "Gate 42", "start_ms": 0, "end_ms": 1000}]}
+        elif self.role == "shared" and self.path == "/v1/embeddings":
             result = {"data": [
                 {"index": index, "embedding": [1] + [0] * 1023}
                 for index, _ in enumerate(json.loads(body)["input"])
@@ -99,10 +110,10 @@ def run(base, start_worker):
     boundary = uuid4().hex
     resources = "/v1/resources"
 
-    def upload(key, content, status=202, filename="sales.csv"):
+    def upload(key, content, status=202, filename="sales.csv", content_type="text/csv"):
         prefix = (
             f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; "
-            f"filename=\"{filename}\"\r\nContent-Type: text/csv\r\n\r\n"
+            f"filename=\"{filename}\"\r\nContent-Type: {content_type}\r\n\r\n"
         ).encode()
         result, headers = request(
             base, "POST", resources, status, tenant=tenant,
@@ -122,6 +133,8 @@ def run(base, start_worker):
         result, _ = request(base, "POST", cancelled_path + "/cancel", 200, tenant=tenant)
         require(result["status"] == "CANCELLED", f"Unexpected cancellation: {result}")
 
+    video = upload("video", VIDEO, filename="gate.mp4", content_type="video/mp4")
+    video_job = "/v1/jobs/" + video["job_id"]
     submission = upload("upload", CSV)
     replay = upload("upload", CSV)
     require(all(replay[key] == submission[key] for key in ("job_id", "resource_id")), "Upload replay changed IDs")
@@ -148,9 +161,9 @@ def run(base, start_worker):
         request(base, "POST", path, 400, tenant=tenant, body={"query": ""})
         request(base, "POST", path, 413, tenant=tenant, body={"query": "x" * 17000})
 
-    worker = start_worker()
+    document_worker = start_worker("documents")
 
-    def completed(path):
+    def completed(path, worker=document_worker):
         deadline = monotonic() + 90
         last = None
         while monotonic() < deadline and worker.poll() is None:
@@ -164,6 +177,22 @@ def run(base, start_worker):
 
     finished = completed(job)
     require(finished["attempts"] == 2, f"Expected recovery after one transient failure: {finished}")
+    queued, _ = request(base, "GET", video_job, 200, tenant=tenant)
+    require(queued["status"] == "QUEUED" and queued.get("attempts", 0) == 0,
+            f"Document worker claimed a video job: {queued}")
+    video_worker = start_worker("video")
+    deadline = monotonic() + 30
+    while monotonic() < deadline and video_worker.poll() is None:
+        retry, _ = request(base, "GET", video_job, 200, tenant=tenant)
+        if retry.get("stage") == "retry_scheduled":
+            break
+        require(retry["status"] not in ("COMPLETED", "FAILED", "CANCELLED"), f"Expected a video retry: {retry}")
+        sleep(0.1)
+    else:
+        raise AssertionError("Video retry was not scheduled")
+    stop_process(video_worker)
+    resumed = completed(video_job, start_worker("video"))
+    require(resumed["attempts"] == 2, f"Expected the video worker to resume the scheduled retry: {resumed}")
     request(base, "POST", job + "/cancel", 409, tenant=tenant)
     result, _ = request(base, "GET", cancelled_path, 200, tenant=tenant)
     require(result["status"] == "CANCELLED", f"Worker changed the cancelled job: {result}")
@@ -207,10 +236,15 @@ def main():
     parser.add_argument("--port", type=int, default=18080)
     args = parser.parse_args()
     with ExitStack() as stack:
-        fixture = stack.enter_context(HTTPServer(("127.0.0.1", 0), InferenceFixture))
-        Thread(target=fixture.serve_forever, daemon=True).start()
-        stack.callback(fixture.shutdown)
-        model = f"http://127.0.0.1:{fixture.server_port}"
+        endpoints = {}
+        for role in ("shared", "documents", "video"):
+            handler = partial(InferenceFixture, role=role)
+            fixture = stack.enter_context(HTTPServer(("127.0.0.1", 0), handler))
+            fixture.extractions = 0
+            Thread(target=fixture.serve_forever, daemon=True).start()
+            stack.callback(fixture.shutdown)
+            endpoints[role] = f"http://127.0.0.1:{fixture.server_port}"
+        model = endpoints["shared"]
         env = {key: value for key, value in os.environ.items() if not key.startswith("MAR_")}
         run_id = uuid4().hex
         env.update(
@@ -223,6 +257,8 @@ def main():
             MAR_HTTP_ADDR=f"127.0.0.1:{args.port}",
             MAR_HTTP_MAX_BODY_BYTES="32768",
             MAR_SERVICEBUS_ENABLED="true",
+            MAR_SERVICEBUS_QUEUE_DOCUMENTS="documents",
+            MAR_SERVICEBUS_QUEUE_VIDEO="video",
             MAR_SERVICEBUS_CONNECTION_STRING=(
                 f"Endpoint=sb://127.0.0.1:{os.getenv('MAR_TEST_SERVICEBUS_PORT', '5672')};"
                 "SharedAccessKeyName=RootManageSharedAccessKey;"
@@ -230,20 +266,22 @@ def main():
             ),
             MAR_PROCESSING_ENABLED="true",
             MAR_PROCESSING_EXTRACTOR_URL=model,
+            MAR_PROCESSING_DOCUMENT_EXTRACTOR_URL=endpoints["documents"],
+            MAR_PROCESSING_VIDEO_EXTRACTOR_URL=endpoints["video"],
             MAR_MODEL_BGE_M3_URL=model,
             MAR_MODEL_BGE_M3_REVISION="5617a9f61b028005a4858fdac845db406aefb181",
             MAR_MODEL_QWEN3_URL=model,
             MAR_MODEL_RERANKER_URL=model,
         )
 
-        def start(binary):
-            process = Popen([binary], env=env)
+        def start(binary, route=""):
+            process = Popen([binary], env={**env, "MAR_WORKER_ROUTE": route})
             stack.callback(stop_process, process)
             return process
 
         base = f"http://127.0.0.1:{args.port}"
         wait_ready(base, start(args.api_binary))
-        run(base, lambda: start(args.worker_binary))
+        run(base, partial(start, args.worker_binary))
 
 
 if __name__ == "__main__":

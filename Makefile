@@ -71,7 +71,7 @@ documents-ps: ## Show the status of the document stack
 	$(ALL_DOCUMENT_MODELS) ps
 
 documents-logs: ## Follow the logs of the worker, extractor and model
-	$(ALL_DOCUMENT_MODELS) logs -f api worker media embeddings vision
+	$(ALL_DOCUMENT_MODELS) logs -f api worker worker-documents worker-video media media-documents media-video embeddings vision
 
 up-queries: ## Start the query stack with GPU required by default
 	bash deploy/scripts/start-documents.sh queries $(QUERIES_COMPOSE)

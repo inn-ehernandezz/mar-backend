@@ -189,8 +189,19 @@ type Event struct {
 }
 
 func (e Event) Valid() bool {
-	return e.Version == 1 && e.TenantID != "" && ids.Valid(e.JobID) &&
+	return e.Version == 1 && storage.ValidateTenantID(e.TenantID) == nil && ids.Valid(e.JobID) &&
 		ids.Valid(e.ResourceID) && e.Attempt > 0 && e.Attempt <= maxAttempts
+}
+
+func jobRoute(job storage.Job) storage.OutboxRoute {
+	switch {
+	case job.JobType == documentJobType:
+		return storage.OutboxDocuments
+	case job.JobType == transcriptJobType && job.Pipeline == "video":
+		return storage.OutboxVideo
+	default:
+		return ""
+	}
 }
 
 func (s *Service) enqueue(ctx context.Context, job storage.Job, attempt int32, available time.Time, suffix string) (storage.Job, error) {
@@ -203,7 +214,7 @@ func (s *Service) enqueue(ctx context.Context, job storage.Job, attempt int32, a
 	}
 	result, err := s.Jobs.Enqueue(ctx, job, storage.OutboxEntry{
 		TenantID: job.TenantID, ID: fmt.Sprintf("%s:%d%s", job.JobID, attempt, suffix),
-		Body: body, AvailableAt: available,
+		Body: body, Route: jobRoute(job), AvailableAt: available,
 	})
 	if err == nil && s.WakeRelay != nil {
 		s.WakeRelay()

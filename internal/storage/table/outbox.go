@@ -39,6 +39,7 @@ type outboxEntity struct {
 	OutboxState  string
 	AvailableAt  string
 	Body         string
+	Route        storage.OutboxRoute `json:",omitempty"`
 }
 
 func (r *JobRepository) Enqueue(ctx context.Context, job storage.Job, event storage.OutboxEntry) (storage.Job, error) {
@@ -69,6 +70,7 @@ func (r *JobRepository) Enqueue(ctx context.Context, job storage.Job, event stor
 		OutboxState:  "pending",
 		AvailableAt:  event.AvailableAt.UTC().Format(sortableTime),
 		Body:         string(event.Body),
+		Route:        event.Route,
 	})
 	if err != nil {
 		return storage.Job{}, err
@@ -159,7 +161,7 @@ func (r *JobRepository) VisitPending(ctx context.Context, now time.Time, visit f
 		}
 		return visit(storage.OutboxEntry{
 			TenantID: entity.PartitionKey, ID: id,
-			Body: []byte(entity.Body), AvailableAt: available, ETag: string(resp.ETag),
+			Body: []byte(entity.Body), Route: entity.Route, AvailableAt: available, ETag: string(resp.ETag),
 		})
 	})
 }

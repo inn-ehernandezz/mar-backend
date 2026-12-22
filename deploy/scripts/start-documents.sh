@@ -185,7 +185,7 @@ start_gpu_media() {
     printf 'Whisper and Qwen3-VL: trying %s.\n' "$description"
     if "${trial[@]}" build media vision &&
         "${trial[@]}" up -d --no-build --wait --wait-timeout "$timeout" vision &&
-        "${trial[@]}" up -d --no-build --wait --wait-timeout "$timeout" media; then
+        "${trial[@]}" up -d --no-build --wait --wait-timeout "$timeout" media media-documents media-video; then
         selected_compose=("${trial[@]}")
         return 0
     fi
@@ -210,7 +210,7 @@ if ! "$media_on_gpu"; then
     fi
     printf 'Whisper: starting on CPU.\n'
     "${selected_compose[@]}" build media
-    "${selected_compose[@]}" up -d --no-build --wait --wait-timeout "$timeout" media
+    "${selected_compose[@]}" up -d --no-build --wait --wait-timeout "$timeout" media media-documents media-video
 fi
 
 if [[ "$scope" == queries ]]; then

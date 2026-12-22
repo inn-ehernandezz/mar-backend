@@ -5,11 +5,20 @@ import (
 	"time"
 )
 
+// OutboxRoute identifies a logical destination independently of the broker name.
+type OutboxRoute string
+
+const (
+	OutboxDocuments OutboxRoute = "documents"
+	OutboxVideo     OutboxRoute = "video"
+)
+
 // OutboxEntry is a durable publication in the jobs table.
 type OutboxEntry struct {
 	TenantID    string
 	ID          string
 	Body        []byte
+	Route       OutboxRoute
 	AvailableAt time.Time
 	ETag        string
 }

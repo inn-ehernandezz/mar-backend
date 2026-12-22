@@ -1,6 +1,10 @@
 x-document-settings: &document-settings
   MAR_PROCESSING_ENABLED: "true"
   MAR_PROCESSING_EXTRACTOR_URL: "http://media:8090"
+  MAR_PROCESSING_DOCUMENT_EXTRACTOR_URL: "http://media-documents:8090"
+  MAR_PROCESSING_VIDEO_EXTRACTOR_URL: "http://media-video:8090"
+  MAR_SERVICEBUS_QUEUE_DOCUMENTS: documents
+  MAR_SERVICEBUS_QUEUE_VIDEO: video
   MAR_MODEL_BGE_M3_URL: "${MAR_MODEL_BGE_M3_URL:-http://embeddings:80}"
   MAR_MODEL_BGE_M3_REVISION: "${MAR_MODEL_BGE_M3_REVISION:-5617a9f61b028005a4858fdac845db406aefb181}"
 
@@ -10,7 +14,7 @@ services:
       <<: *document-settings
       MAR_SERVICEBUS_ENABLED: "true"
 
-  worker:
+  worker: &index-worker
     environment:
       <<: *document-settings
       MAR_QDRANT_URL: http://qdrant:6334
@@ -20,15 +24,19 @@ services:
       api:
         condition: service_healthy
 
-  media:
+  worker-documents: *index-worker
+  worker-video: *index-worker
+
+  media: &media
     profiles: [documents]
     build:
       context: .
       dockerfile: deploy/docker/media.Dockerfile
     image: mar-backend/media:dev
     restart: unless-stopped
-    environment:
+    environment: &media-settings
       MAR_DOCLING_DEVICE: "${MAR_DOCLING_DEVICE:-cpu}"
+      MAR_MEDIA_ROLE: shared
     volumes:
       - docling-models:/models
     networks: [mar]
@@ -37,6 +45,18 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
+
+  media-documents:
+    <<: *media
+    environment:
+      <<: *media-settings
+      MAR_MEDIA_ROLE: documents
+
+  media-video:
+    <<: *media
+    environment:
+      <<: *media-settings
+      MAR_MEDIA_ROLE: video
 
   embeddings:
     profiles: [documents]

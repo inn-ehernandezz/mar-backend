@@ -41,20 +41,28 @@ func (e *RemoteError) Unwrap() error { return e.Cause }
 
 type HTTPExtractor struct {
 	URL              string
+	DocumentURL      string
+	VideoURL         string
 	Client           *http.Client
 	MaxResponseBytes int64
 }
 
 func (e HTTPExtractor) Extract(ctx context.Context, resource storage.Resource, body io.Reader) ([]Fragment, error) {
 	path, timeout := "/extract", 5*time.Minute
-	if MediaPipeline(resource.ContentType) != "" {
+	endpoint := e.URL
+	if media := MediaPipeline(resource.ContentType); media != "" {
 		path, timeout = "/transcribe", 17*time.Minute
+		if media == "video" && e.VideoURL != "" {
+			endpoint = e.VideoURL
+		}
 	} else if SupportedImage(resource.ContentType) {
 		path = "/image"
+	} else if e.DocumentURL != "" {
+		endpoint = e.DocumentURL
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(e.URL, "/")+path, body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(endpoint, "/")+path, body)
 	if err != nil {
 		return nil, err
 	}

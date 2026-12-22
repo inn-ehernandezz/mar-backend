@@ -3,6 +3,8 @@ package servicebus
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -14,9 +16,10 @@ import (
 )
 
 type Bus struct {
-	client *azservicebus.Client
-	sender *azservicebus.Sender
-	queue  string
+	client       *azservicebus.Client
+	senders      map[storage.OutboxRoute]*azservicebus.Sender
+	receiveQueue string
+	workerRoute  storage.OutboxRoute
 }
 
 func New(cfg config.BusConfig) (*Bus, error) {
@@ -24,12 +27,27 @@ func New(cfg config.BusConfig) (*Bus, error) {
 	if err != nil {
 		return nil, err
 	}
-	sender, err := client.NewSender(cfg.QueueIngestion, nil)
-	if err != nil {
-		_ = client.Close(context.Background())
-		return nil, err
+	queues := map[storage.OutboxRoute]string{
+		"": cfg.QueueIngestion, storage.OutboxDocuments: cfg.QueueDocuments, storage.OutboxVideo: cfg.QueueVideo,
 	}
-	return &Bus{client: client, sender: sender, queue: cfg.QueueIngestion}, nil
+	route := storage.OutboxRoute(cfg.WorkerRoute)
+	bus := &Bus{client: client, receiveQueue: queues[route], workerRoute: route}
+	if route != "" {
+		return bus, nil
+	}
+	bus.senders = make(map[storage.OutboxRoute]*azservicebus.Sender, len(queues))
+	for destination, queue := range queues {
+		if queue == "" {
+			continue
+		}
+		sender, err := client.NewSender(queue, nil)
+		if err != nil {
+			_ = client.Close(context.Background())
+			return nil, fmt.Errorf("create sender for queue %s: %w", queue, err)
+		}
+		bus.senders[destination] = sender
+	}
+	return bus, nil
 }
 
 func (b *Bus) Close(ctx context.Context) error {
@@ -37,14 +55,21 @@ func (b *Bus) Close(ctx context.Context) error {
 }
 
 func (b *Bus) Publish(ctx context.Context, entry storage.OutboxEntry) error {
+	sender := b.senders[entry.Route]
+	if sender == nil {
+		sender = b.senders[""]
+	}
+	if sender == nil {
+		return errors.New("Service Bus publishing is disabled on this worker")
+	}
 	contentType := "application/json"
-	return b.sender.SendMessage(ctx, &azservicebus.Message{
+	return sender.SendMessage(ctx, &azservicebus.Message{
 		MessageID: &entry.ID, ContentType: &contentType, Body: entry.Body,
 	}, nil)
 }
 
 func (b *Bus) Consume(ctx context.Context, service *ingestion.Service, logger *slog.Logger) error {
-	receiver, err := b.client.NewReceiverForQueue(b.queue, nil)
+	receiver, err := b.client.NewReceiverForQueue(b.receiveQueue, nil)
 	if err != nil {
 		return err
 	}
@@ -64,13 +89,13 @@ func (b *Bus) Consume(ctx context.Context, service *ingestion.Service, logger *s
 			continue
 		}
 		for _, message := range messages {
-			handle(ctx, receiver, message, service, logger)
+			handle(ctx, receiver, message, service, b.workerRoute, logger)
 		}
 	}
 	return nil
 }
 
-func handle(ctx context.Context, receiver *azservicebus.Receiver, message *azservicebus.ReceivedMessage, service *ingestion.Service, logger *slog.Logger) {
+func handle(ctx context.Context, receiver *azservicebus.Receiver, message *azservicebus.ReceivedMessage, service *ingestion.Service, route storage.OutboxRoute, logger *slog.Logger) {
 	var event ingestion.Event
 	reason := "invalid_ingestion_event"
 	var processErr error
@@ -98,7 +123,7 @@ func handle(ctx context.Context, receiver *azservicebus.Receiver, message *azser
 				}
 			}
 		}()
-		reason, processErr = service.Process(processCtx, event)
+		reason, processErr = service.ProcessOnRoute(processCtx, event, route)
 		cancel()
 		<-renewed
 	}

@@ -69,9 +69,11 @@ func run() error {
 		vectors := storage.NewTenantStore(index)
 		service.Processing = processing.FromConfig(cfg, objects, service.Resources, vectors)
 	}
-	relay := ingestion.Relay{Service: service, Publish: bus.Publish, Logger: logger}
 	var workers sync.WaitGroup
-	workers.Go(func() { relay.Run(ctx) })
+	if cfg.Bus.WorkerRoute == "" {
+		relay := ingestion.Relay{Service: service, Publish: bus.Publish, Logger: logger}
+		workers.Go(func() { relay.Run(ctx) })
+	}
 
 	consumerErrors := make(chan error, cfg.Bus.MaxConcurrent)
 	for range cfg.Bus.MaxConcurrent {
@@ -81,7 +83,7 @@ func run() error {
 			}
 		})
 	}
-	logger.Info("ingestion worker started", "queue", cfg.Bus.QueueIngestion, "concurrency", cfg.Bus.MaxConcurrent)
+	logger.Info("ingestion worker started", "route", cfg.Bus.WorkerRoute, "concurrency", cfg.Bus.MaxConcurrent)
 	select {
 	case <-ctx.Done():
 	case err = <-consumerErrors:

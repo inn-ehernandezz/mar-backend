@@ -25,6 +25,7 @@ SLOTS = BoundedSemaphore(int(os.getenv("MAR_MEDIA_MAX_CONCURRENT", "1")))
 TRANSCRIPTION_SLOT = BoundedSemaphore(1)
 IMAGE_SLOT = BoundedSemaphore(1)
 LOGGER = logging.getLogger("mar-media")
+ROLE = os.getenv("MAR_MEDIA_ROLE", "all")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -39,13 +40,22 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404, {"code": "not_found"})
 
     def do_POST(self):
+        content_type = self.headers.get_content_type()
+        if (ROLE == "documents" and self.path != "/extract") or (
+            ROLE == "video" and (self.path != "/transcribe" or not content_type.startswith("video/"))
+        ) or (
+            ROLE == "shared" and (self.path == "/extract" or (
+                self.path == "/transcribe" and content_type.startswith("video/")
+            ))
+        ):
+            self.reply(404, {"code": "not_found"})
+            return
         if self.path == "/embed-visual-text":
             self.embed_visual_text()
             return
         if self.path not in {"/extract", "/transcribe", "/image", "/inspect-image", "/inspect-video"}:
             self.reply(404, {"code": "not_found"})
             return
-        content_type = self.headers.get_content_type()
         suffix = FORMATS.get(content_type)
         kind, slots, valid_type = "document", SLOTS, bool(suffix)
         if self.path == "/transcribe":
@@ -168,10 +178,14 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
-    LOGGER.info("Whisper: %s", prepare_transcription())
-    LOGGER.info("Vision model: %s", prepare_images())
-    if visual_embeddings.ENABLED:
-        visual_embeddings.embed(text="sample image")
-        LOGGER.info("Visual embeddings: %s (CPU)", visual_embeddings.MODEL)
+    if ROLE not in {"all", "shared", "documents", "video"}:
+        raise SystemExit("MAR_MEDIA_ROLE must be all, shared, documents or video")
+    if ROLE in {"all", "video"}:
+        LOGGER.info("Whisper: %s", prepare_transcription())
+    if ROLE != "documents":
+        LOGGER.info("Vision model: %s", prepare_images())
+        if visual_embeddings.ENABLED:
+            visual_embeddings.embed(text="sample image")
+            LOGGER.info("Visual embeddings: %s (CPU)", visual_embeddings.MODEL)
     with ThreadingHTTPServer(("0.0.0.0", 8090), Handler) as server:
         server.serve_forever()

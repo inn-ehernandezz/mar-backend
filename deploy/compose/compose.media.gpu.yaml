@@ -1,5 +1,5 @@
 services:
-  media:
+  media: &cuda-media
     image: mar-backend/media:cuda
     build:
       args:
@@ -11,3 +11,5 @@ services:
             - driver: nvidia
               device_ids: ["${MAR_PROCESSING_GPU_DEVICE:?No GPU selected}"]
               capabilities: [gpu]
+  media-video: *cuda-media
+  media-documents: *cuda-media

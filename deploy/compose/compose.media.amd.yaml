@@ -1,5 +1,5 @@
 services:
-  media:
+  media: &rocm-media
     image: "mar-backend/media:rocm-${MAR_PROCESSING_AMD_GFX:?No AMD compute architecture selected}"
     build:
       args:
@@ -11,3 +11,5 @@ services:
     user: "10001:${MAR_PROCESSING_AMD_KFD_GROUP:?No AMD compute group selected}"
     group_add:
       - "${MAR_PROCESSING_AMD_RENDER_GROUP:?No AMD render group selected}"
+  media-video: *rocm-media
+  media-documents: *rocm-media

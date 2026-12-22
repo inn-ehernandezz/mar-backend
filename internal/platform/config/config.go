@@ -124,6 +124,9 @@ type BusConfig struct {
 	ConnectionString   string
 	Enabled            bool
 	QueueIngestion     string
+	QueueDocuments     string
+	QueueVideo         string
+	WorkerRoute        string
 	QueueEmbedding     string
 	QueueIndexing      string
 	TopicNotifications string
@@ -131,9 +134,11 @@ type BusConfig struct {
 }
 
 type ProcessingConfig struct {
-	Enabled       bool
-	ExtractorURL  string
-	ModelRevision string
+	Enabled              bool
+	ExtractorURL         string
+	DocumentExtractorURL string
+	VideoExtractorURL    string
+	ModelRevision        string
 }
 
 // InferenceConfig describes the endpoints of the inference engines.
@@ -213,6 +218,9 @@ func Load() (Config, error) {
 	cfg.Bus.ConnectionString = getString("MAR_SERVICEBUS_CONNECTION_STRING", cfg.Bus.ConnectionString)
 	cfg.Bus.Enabled = getBool("MAR_SERVICEBUS_ENABLED", cfg.Bus.Enabled)
 	cfg.Bus.QueueIngestion = getString("MAR_SERVICEBUS_QUEUE_INGESTION", cfg.Bus.QueueIngestion)
+	cfg.Bus.QueueDocuments = getString("MAR_SERVICEBUS_QUEUE_DOCUMENTS", "")
+	cfg.Bus.QueueVideo = getString("MAR_SERVICEBUS_QUEUE_VIDEO", "")
+	cfg.Bus.WorkerRoute = getString("MAR_WORKER_ROUTE", "")
 	cfg.Bus.QueueEmbedding = getString("MAR_SERVICEBUS_QUEUE_EMBEDDING", cfg.Bus.QueueEmbedding)
 	cfg.Bus.QueueIndexing = getString("MAR_SERVICEBUS_QUEUE_INDEXING", cfg.Bus.QueueIndexing)
 	cfg.Bus.TopicNotifications = getString("MAR_SERVICEBUS_TOPIC_NOTIFICATIONS", cfg.Bus.TopicNotifications)
@@ -220,6 +228,8 @@ func Load() (Config, error) {
 
 	cfg.Processing.Enabled = getBool("MAR_PROCESSING_ENABLED", cfg.Processing.Enabled)
 	cfg.Processing.ExtractorURL = getString("MAR_PROCESSING_EXTRACTOR_URL", cfg.Processing.ExtractorURL)
+	cfg.Processing.DocumentExtractorURL = getString("MAR_PROCESSING_DOCUMENT_EXTRACTOR_URL", "")
+	cfg.Processing.VideoExtractorURL = getString("MAR_PROCESSING_VIDEO_EXTRACTOR_URL", "")
 	cfg.Processing.ModelRevision = getString("MAR_MODEL_BGE_M3_REVISION", cfg.Processing.ModelRevision)
 	cfg.Inference.MockEnabled = getBool("MAR_INFERENCE_MOCK_ENABLED", cfg.Inference.MockEnabled)
 	cfg.Inference.Qwen3URL = getString("MAR_MODEL_QWEN3_URL", cfg.Inference.Qwen3URL)
@@ -424,14 +434,46 @@ func (c Config) Validate() error {
 		if c.Bus.MaxConcurrent <= 0 {
 			errs = append(errs, errors.New("MAR_SERVICEBUS_MAX_CONCURRENT must be greater than zero"))
 		}
+		queues := make(map[string]bool)
+		for _, queue := range []string{c.Bus.QueueIngestion, c.Bus.QueueDocuments, c.Bus.QueueVideo} {
+			if queue == "" {
+				continue
+			}
+			key := strings.ToLower(queue)
+			if queues[key] {
+				errs = append(errs, errors.New("Service Bus queue names must be distinct"))
+				break
+			}
+			queues[key] = true
+		}
+		switch c.Bus.WorkerRoute {
+		case "":
+		case "documents":
+			if !c.Processing.Enabled || c.Bus.QueueDocuments == "" || c.Processing.DocumentExtractorURL == "" {
+				errs = append(errs, errors.New("the documents worker requires processing, a documents queue and a document extractor URL"))
+			}
+		case "video":
+			if !c.Processing.Enabled || c.Bus.QueueVideo == "" || c.Processing.VideoExtractorURL == "" {
+				errs = append(errs, errors.New("the video worker requires processing, a video queue and a video extractor URL"))
+			}
+		default:
+			errs = append(errs, errors.New("MAR_WORKER_ROUTE must be empty, documents or video"))
+		}
 	}
 
 	// Inference.
 	if c.Processing.Enabled {
-		for name, value := range map[string]string{
+		endpoints := map[string]string{
 			"MAR_PROCESSING_EXTRACTOR_URL": c.Processing.ExtractorURL,
 			"MAR_MODEL_BGE_M3_URL":         c.Inference.BGEM3URL,
-		} {
+		}
+		if c.Processing.DocumentExtractorURL != "" {
+			endpoints["MAR_PROCESSING_DOCUMENT_EXTRACTOR_URL"] = c.Processing.DocumentExtractorURL
+		}
+		if c.Processing.VideoExtractorURL != "" {
+			endpoints["MAR_PROCESSING_VIDEO_EXTRACTOR_URL"] = c.Processing.VideoExtractorURL
+		}
+		for name, value := range endpoints {
 			u, err := url.Parse(value)
 			if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 				errs = append(errs, fmt.Errorf("%s must be an HTTP or HTTPS base URL", name))

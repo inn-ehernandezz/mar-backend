@@ -29,9 +29,11 @@ services:
       MAR_MODEL_RERANKER_API_KEY: "${MAR_MODEL_RERANKER_API_KEY:-}"
       MAR_MODEL_BGE_M3_CPU_URL: "${MAR_MODEL_BGE_M3_CPU_URL:-}"
 
-  worker:
+  worker: &embedding-fallback
     environment:
       MAR_MODEL_BGE_M3_CPU_URL: "${MAR_MODEL_BGE_M3_CPU_URL:-}"
+  worker-documents: *embedding-fallback
+  worker-video: *embedding-fallback
 
   qwen3:
     <<: *query-model

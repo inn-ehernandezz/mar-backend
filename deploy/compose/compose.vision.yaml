@@ -4,15 +4,18 @@ services:
       MAR_MODEL_QWEN3_VL_URL: http://vision:8000
       MAR_QDRANT_VISUAL_COLLECTION: visual_embeddings_siglip
       MAR_QDRANT_VISUAL_VECTOR_SIZE: "768"
-  worker:
+  worker: &vision-worker
     environment:
       MAR_MODEL_QWEN3_VL_URL: http://vision:8000
       MAR_QDRANT_VISUAL_COLLECTION: visual_embeddings_siglip
       MAR_QDRANT_VISUAL_VECTOR_SIZE: "768"
-  media:
+  worker-documents: *vision-worker
+  worker-video: *vision-worker
+  media: &vision-media
     environment:
       MAR_VISUAL_EMBEDDINGS: "true"
       MAR_MODEL_QWEN3_VL_URL: http://vision:8000
+  media-video: *vision-media
   vision:
     profiles: [documents]
     build:

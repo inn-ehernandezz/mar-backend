@@ -4,6 +4,14 @@
 - **Date:** 2026-11-24
 - **Decision context:** start of implementation of MAR
 
+## Phase 7 status
+
+[ADR 0007](0007-phase-7-service-boundaries.md) supersedes the shared deployment
+decision for each service after its verified cutover. The modular monolith
+remains the deployment model for capabilities awaiting extraction. Ports and
+adapters, explicit business boundaries, and inward dependencies continue to
+apply within each service.
+
 ## Context
 
 MAR should be a multi-modal knowledge engine consumed by REST APIs. It is expected that some services (multimedia processing, inference) will have very different resource profiles compared to the rest, and that in the future there may be requirements for scalability or isolation that justify microservices.
