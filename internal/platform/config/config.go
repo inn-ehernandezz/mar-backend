@@ -125,6 +125,8 @@ type BusConfig struct {
 	Enabled            bool
 	QueueIngestion     string
 	QueueDocuments     string
+	QueueImages        string
+	QueueAudio         string
 	QueueVideo         string
 	WorkerRoute        string
 	QueueEmbedding     string
@@ -137,6 +139,8 @@ type ProcessingConfig struct {
 	Enabled              bool
 	ExtractorURL         string
 	DocumentExtractorURL string
+	ImageExtractorURL    string
+	AudioExtractorURL    string
 	VideoExtractorURL    string
 	ModelRevision        string
 }
@@ -219,6 +223,8 @@ func Load() (Config, error) {
 	cfg.Bus.Enabled = getBool("MAR_SERVICEBUS_ENABLED", cfg.Bus.Enabled)
 	cfg.Bus.QueueIngestion = getString("MAR_SERVICEBUS_QUEUE_INGESTION", cfg.Bus.QueueIngestion)
 	cfg.Bus.QueueDocuments = getString("MAR_SERVICEBUS_QUEUE_DOCUMENTS", "")
+	cfg.Bus.QueueImages = getString("MAR_SERVICEBUS_QUEUE_IMAGES", "")
+	cfg.Bus.QueueAudio = getString("MAR_SERVICEBUS_QUEUE_AUDIO", "")
 	cfg.Bus.QueueVideo = getString("MAR_SERVICEBUS_QUEUE_VIDEO", "")
 	cfg.Bus.WorkerRoute = getString("MAR_WORKER_ROUTE", "")
 	cfg.Bus.QueueEmbedding = getString("MAR_SERVICEBUS_QUEUE_EMBEDDING", cfg.Bus.QueueEmbedding)
@@ -229,6 +235,8 @@ func Load() (Config, error) {
 	cfg.Processing.Enabled = getBool("MAR_PROCESSING_ENABLED", cfg.Processing.Enabled)
 	cfg.Processing.ExtractorURL = getString("MAR_PROCESSING_EXTRACTOR_URL", cfg.Processing.ExtractorURL)
 	cfg.Processing.DocumentExtractorURL = getString("MAR_PROCESSING_DOCUMENT_EXTRACTOR_URL", "")
+	cfg.Processing.ImageExtractorURL = getString("MAR_PROCESSING_IMAGE_EXTRACTOR_URL", "")
+	cfg.Processing.AudioExtractorURL = getString("MAR_PROCESSING_AUDIO_EXTRACTOR_URL", "")
 	cfg.Processing.VideoExtractorURL = getString("MAR_PROCESSING_VIDEO_EXTRACTOR_URL", "")
 	cfg.Processing.ModelRevision = getString("MAR_MODEL_BGE_M3_REVISION", cfg.Processing.ModelRevision)
 	cfg.Inference.MockEnabled = getBool("MAR_INFERENCE_MOCK_ENABLED", cfg.Inference.MockEnabled)
@@ -435,7 +443,7 @@ func (c Config) Validate() error {
 			errs = append(errs, errors.New("MAR_SERVICEBUS_MAX_CONCURRENT must be greater than zero"))
 		}
 		queues := make(map[string]bool)
-		for _, queue := range []string{c.Bus.QueueIngestion, c.Bus.QueueDocuments, c.Bus.QueueVideo} {
+		for _, queue := range []string{c.Bus.QueueIngestion, c.Bus.QueueDocuments, c.Bus.QueueImages, c.Bus.QueueAudio, c.Bus.QueueVideo} {
 			if queue == "" {
 				continue
 			}
@@ -452,12 +460,20 @@ func (c Config) Validate() error {
 			if !c.Processing.Enabled || c.Bus.QueueDocuments == "" || c.Processing.DocumentExtractorURL == "" {
 				errs = append(errs, errors.New("the documents worker requires processing, a documents queue and a document extractor URL"))
 			}
+		case "images":
+			if !c.Processing.Enabled || c.Bus.QueueImages == "" || c.Processing.ImageExtractorURL == "" {
+				errs = append(errs, errors.New("the images worker requires processing, an images queue and an image extractor URL"))
+			}
+		case "audio":
+			if !c.Processing.Enabled || c.Bus.QueueAudio == "" || c.Processing.AudioExtractorURL == "" {
+				errs = append(errs, errors.New("the audio worker requires processing, an audio queue and an audio extractor URL"))
+			}
 		case "video":
 			if !c.Processing.Enabled || c.Bus.QueueVideo == "" || c.Processing.VideoExtractorURL == "" {
 				errs = append(errs, errors.New("the video worker requires processing, a video queue and a video extractor URL"))
 			}
 		default:
-			errs = append(errs, errors.New("MAR_WORKER_ROUTE must be empty, documents or video"))
+			errs = append(errs, errors.New("MAR_WORKER_ROUTE must be empty, documents, images, audio or video"))
 		}
 	}
 
@@ -467,11 +483,15 @@ func (c Config) Validate() error {
 			"MAR_PROCESSING_EXTRACTOR_URL": c.Processing.ExtractorURL,
 			"MAR_MODEL_BGE_M3_URL":         c.Inference.BGEM3URL,
 		}
-		if c.Processing.DocumentExtractorURL != "" {
-			endpoints["MAR_PROCESSING_DOCUMENT_EXTRACTOR_URL"] = c.Processing.DocumentExtractorURL
-		}
-		if c.Processing.VideoExtractorURL != "" {
-			endpoints["MAR_PROCESSING_VIDEO_EXTRACTOR_URL"] = c.Processing.VideoExtractorURL
+		for name, value := range map[string]string{
+			"MAR_PROCESSING_DOCUMENT_EXTRACTOR_URL": c.Processing.DocumentExtractorURL,
+			"MAR_PROCESSING_IMAGE_EXTRACTOR_URL":    c.Processing.ImageExtractorURL,
+			"MAR_PROCESSING_AUDIO_EXTRACTOR_URL":    c.Processing.AudioExtractorURL,
+			"MAR_PROCESSING_VIDEO_EXTRACTOR_URL":    c.Processing.VideoExtractorURL,
+		} {
+			if value != "" {
+				endpoints[name] = value
+			}
 		}
 		for name, value := range endpoints {
 			u, err := url.Parse(value)

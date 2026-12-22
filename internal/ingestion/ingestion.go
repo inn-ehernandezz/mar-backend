@@ -197,6 +197,10 @@ func jobRoute(job storage.Job) storage.OutboxRoute {
 	switch {
 	case job.JobType == documentJobType:
 		return storage.OutboxDocuments
+	case job.JobType == imageJobType:
+		return storage.OutboxImages
+	case job.JobType == transcriptJobType && job.Pipeline == "audio":
+		return storage.OutboxAudio
 	case job.JobType == transcriptJobType && job.Pipeline == "video":
 		return storage.OutboxVideo
 	default:

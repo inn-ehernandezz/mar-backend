@@ -2,8 +2,12 @@ x-document-settings: &document-settings
   MAR_PROCESSING_ENABLED: "true"
   MAR_PROCESSING_EXTRACTOR_URL: "http://media:8090"
   MAR_PROCESSING_DOCUMENT_EXTRACTOR_URL: "http://media-documents:8090"
+  MAR_PROCESSING_IMAGE_EXTRACTOR_URL: "http://media:8090"
+  MAR_PROCESSING_AUDIO_EXTRACTOR_URL: "http://media-audio:8090"
   MAR_PROCESSING_VIDEO_EXTRACTOR_URL: "http://media-video:8090"
   MAR_SERVICEBUS_QUEUE_DOCUMENTS: documents
+  MAR_SERVICEBUS_QUEUE_IMAGES: images
+  MAR_SERVICEBUS_QUEUE_AUDIO: audio
   MAR_SERVICEBUS_QUEUE_VIDEO: video
   MAR_MODEL_BGE_M3_URL: "${MAR_MODEL_BGE_M3_URL:-http://embeddings:80}"
   MAR_MODEL_BGE_M3_REVISION: "${MAR_MODEL_BGE_M3_REVISION:-5617a9f61b028005a4858fdac845db406aefb181}"
@@ -25,6 +29,8 @@ services:
         condition: service_healthy
 
   worker-documents: *index-worker
+  worker-images: *index-worker
+  worker-audio: *index-worker
   worker-video: *index-worker
 
   media: &media
@@ -36,7 +42,7 @@ services:
     restart: unless-stopped
     environment: &media-settings
       MAR_DOCLING_DEVICE: "${MAR_DOCLING_DEVICE:-cpu}"
-      MAR_MEDIA_ROLE: shared
+      MAR_MEDIA_ROLE: images
     volumes:
       - docling-models:/models
     networks: [mar]
@@ -51,6 +57,12 @@ services:
     environment:
       <<: *media-settings
       MAR_MEDIA_ROLE: documents
+
+  media-audio:
+    <<: *media
+    environment:
+      <<: *media-settings
+      MAR_MEDIA_ROLE: audio
 
   media-video:
     <<: *media

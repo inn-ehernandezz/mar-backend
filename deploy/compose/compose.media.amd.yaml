@@ -12,4 +12,5 @@ services:
     group_add:
       - "${MAR_PROCESSING_AMD_RENDER_GROUP:?No AMD render group selected}"
   media-video: *rocm-media
+  media-audio: *rocm-media
   media-documents: *rocm-media

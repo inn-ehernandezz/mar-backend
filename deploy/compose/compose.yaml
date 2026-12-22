@@ -165,6 +165,22 @@ services:
       MAR_WORKER_ROUTE: documents
       MAR_SERVICEBUS_MAX_CONCURRENT: "${MAR_DOCUMENT_WORKER_CONCURRENCY:-1}"
 
+  worker-images:
+    <<: *ingestion-worker
+    profiles: [documents]
+    environment:
+      <<: *ingestion-worker-environment
+      MAR_WORKER_ROUTE: images
+      MAR_SERVICEBUS_MAX_CONCURRENT: "${MAR_IMAGE_WORKER_CONCURRENCY:-1}"
+
+  worker-audio:
+    <<: *ingestion-worker
+    profiles: [documents]
+    environment:
+      <<: *ingestion-worker-environment
+      MAR_WORKER_ROUTE: audio
+      MAR_SERVICEBUS_MAX_CONCURRENT: "${MAR_AUDIO_WORKER_CONCURRENCY:-1}"
+
   worker-video:
     <<: *ingestion-worker
     profiles: [documents]

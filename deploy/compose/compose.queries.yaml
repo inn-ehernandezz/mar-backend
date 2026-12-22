@@ -33,6 +33,8 @@ services:
     environment:
       MAR_MODEL_BGE_M3_CPU_URL: "${MAR_MODEL_BGE_M3_CPU_URL:-}"
   worker-documents: *embedding-fallback
+  worker-images: *embedding-fallback
+  worker-audio: *embedding-fallback
   worker-video: *embedding-fallback
 
   qwen3:

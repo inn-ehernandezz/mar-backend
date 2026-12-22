@@ -28,7 +28,11 @@ func New(cfg config.BusConfig) (*Bus, error) {
 		return nil, err
 	}
 	queues := map[storage.OutboxRoute]string{
-		"": cfg.QueueIngestion, storage.OutboxDocuments: cfg.QueueDocuments, storage.OutboxVideo: cfg.QueueVideo,
+		"":                      cfg.QueueIngestion,
+		storage.OutboxDocuments: cfg.QueueDocuments,
+		storage.OutboxImages:    cfg.QueueImages,
+		storage.OutboxAudio:     cfg.QueueAudio,
+		storage.OutboxVideo:     cfg.QueueVideo,
 	}
 	route := storage.OutboxRoute(cfg.WorkerRoute)
 	bus := &Bus{client: client, receiveQueue: queues[route], workerRoute: route}

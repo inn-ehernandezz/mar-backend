@@ -26,6 +26,25 @@ TRANSCRIPTION_SLOT = BoundedSemaphore(1)
 IMAGE_SLOT = BoundedSemaphore(1)
 LOGGER = logging.getLogger("mar-media")
 ROLE = os.getenv("MAR_MEDIA_ROLE", "all")
+ROLE_PATHS = {
+    "documents": ("/extract",),
+    "images": ("/image", "/inspect-image", "/embed-visual-text"),
+    "audio": ("/transcribe",),
+    "video": ("/transcribe", "/inspect-video"),
+}
+
+
+def accepts_post(path: str, content_type: str) -> bool:
+    paths = ROLE_PATHS.get(ROLE)
+    if paths is not None and path not in paths:
+        return False
+    if ROLE == "audio":
+        return content_type.startswith("audio/") or content_type == "application/ogg"
+    if ROLE == "video":
+        return content_type.startswith("video/")
+    if ROLE == "shared":
+        return path != "/extract" and not (path == "/transcribe" and content_type.startswith("video/"))
+    return True
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -41,13 +60,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         content_type = self.headers.get_content_type()
-        if (ROLE == "documents" and self.path != "/extract") or (
-            ROLE == "video" and (self.path != "/transcribe" or not content_type.startswith("video/"))
-        ) or (
-            ROLE == "shared" and (self.path == "/extract" or (
-                self.path == "/transcribe" and content_type.startswith("video/")
-            ))
-        ):
+        if not accepts_post(self.path, content_type):
             self.reply(404, {"code": "not_found"})
             return
         if self.path == "/embed-visual-text":
@@ -178,11 +191,11 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
-    if ROLE not in {"all", "shared", "documents", "video"}:
-        raise SystemExit("MAR_MEDIA_ROLE must be all, shared, documents or video")
+    if ROLE not in {"all", "shared", *ROLE_PATHS}:
+        raise SystemExit("MAR_MEDIA_ROLE must be all, shared, documents, images, audio or video")
     if ROLE in {"all", "video"}:
         LOGGER.info("Whisper: %s", prepare_transcription())
-    if ROLE != "documents":
+    if ROLE in {"all", "shared", "images", "video"}:
         LOGGER.info("Vision model: %s", prepare_images())
         if visual_embeddings.ENABLED:
             visual_embeddings.embed(text="sample image")

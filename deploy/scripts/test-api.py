@@ -18,7 +18,11 @@ from uuid import uuid4
 
 CSV = b"id_venta,unidades\nV0003,2\n"
 ROW = "id_venta: V0003 | unidades: 2"
-VIDEO = (Path(__file__).resolve().parents[1] / "evaluation" / "gate.mp4").read_bytes()
+FIXTURES = Path(__file__).resolve().parents[1] / "evaluation"
+IMAGE = (FIXTURES / "gate.png").read_bytes()
+AUDIO = (FIXTURES / "meeting.wav").read_bytes()
+VIDEO = (FIXTURES / "gate.mp4").read_bytes()
+MAX_BODY_BYTES = 256 << 10
 
 
 class InferenceFixture(BaseHTTPRequestHandler):
@@ -35,6 +39,10 @@ class InferenceFixture(BaseHTTPRequestHandler):
                 status, result = 503, {"error": "temporary extractor failure"}
             else:
                 result = {"fragments": [{"text": ROW, "cells": "row 2"}]}
+        elif self.role == "images" and self.path == "/image" and body == IMAGE:
+            result = {"fragments": [{"text": "A sign reading Gate 42"}]}
+        elif self.role == "audio" and self.path == "/transcribe" and body == AUDIO:
+            result = {"fragments": [{"text": "The meeting starts at noon", "start_ms": 0, "end_ms": 1000}]}
         elif self.role == "video" and self.path == "/transcribe" and body == VIDEO:
             self.server.extractions += 1
             if self.server.extractions == 1:
@@ -126,7 +134,7 @@ def run(base, start_worker):
         return result
 
     upload("unsupported", b"\x00" * 512, 415, filename="sales.exe")
-    upload("too-large", b"x" * 32768, 413)
+    upload("too-large", b"x" * MAX_BODY_BYTES, 413)
     cancelled = upload("cancel", CSV)
     cancelled_path = "/v1/jobs/" + cancelled["job_id"]
     for _ in range(2):
@@ -135,6 +143,10 @@ def run(base, start_worker):
 
     video = upload("video", VIDEO, filename="gate.mp4", content_type="video/mp4")
     video_job = "/v1/jobs/" + video["job_id"]
+    audio = upload("audio", AUDIO, filename="meeting.wav", content_type="audio/wav")
+    audio_job = "/v1/jobs/" + audio["job_id"]
+    image = upload("image", IMAGE, filename="gate.png", content_type="image/png")
+    image_job = "/v1/jobs/" + image["job_id"]
     submission = upload("upload", CSV)
     replay = upload("upload", CSV)
     require(all(replay[key] == submission[key] for key in ("job_id", "resource_id")), "Upload replay changed IDs")
@@ -175,11 +187,24 @@ def run(base, start_worker):
             sleep(0.5)
         raise AssertionError(f"Job did not complete (worker exit={worker.poll()}): {last}")
 
+    def still_queued(path):
+        queued, _ = request(base, "GET", path, 200, tenant=tenant)
+        require(queued["status"] == "QUEUED" and queued.get("attempts", 0) == 0,
+                f"A worker from another queue claimed the job: {queued}")
+
     finished = completed(job)
     require(finished["attempts"] == 2, f"Expected recovery after one transient failure: {finished}")
-    queued, _ = request(base, "GET", video_job, 200, tenant=tenant)
-    require(queued["status"] == "QUEUED" and queued.get("attempts", 0) == 0,
-            f"Document worker claimed a video job: {queued}")
+    still_queued(video_job)
+    still_queued(image_job)
+    completed(image_job, start_worker("images"))
+    still_queued(audio_job)
+    completed(audio_job, start_worker("audio"))
+
+    for submission, expected_text in ((image, "A sign reading Gate 42"), (audio, "The meeting starts at noon")):
+        scope = {"query": expected_text, "resource_id": submission["resource_id"]}
+        hits, _ = request(base, "POST", "/v1/search", 200, tenant=tenant, body=scope)
+        require(any(expected_text in hit["text"] for hit in hits["results"]), f"Media evidence was not indexed: {hits}")
+
     video_worker = start_worker("video")
     deadline = monotonic() + 30
     while monotonic() < deadline and video_worker.poll() is None:
@@ -237,7 +262,7 @@ def main():
     args = parser.parse_args()
     with ExitStack() as stack:
         endpoints = {}
-        for role in ("shared", "documents", "video"):
+        for role in ("shared", "documents", "images", "audio", "video"):
             handler = partial(InferenceFixture, role=role)
             fixture = stack.enter_context(HTTPServer(("127.0.0.1", 0), handler))
             fixture.extractions = 0
@@ -255,9 +280,11 @@ def main():
             MAR_BLOB_ENDPOINT=os.getenv("MAR_TEST_BLOB_ENDPOINT", "http://127.0.0.1:10000/devstoreaccount1"),
             MAR_TABLE_ENDPOINT=os.getenv("MAR_TEST_TABLE_ENDPOINT", "http://127.0.0.1:10002/devstoreaccount1"),
             MAR_HTTP_ADDR=f"127.0.0.1:{args.port}",
-            MAR_HTTP_MAX_BODY_BYTES="32768",
+            MAR_HTTP_MAX_BODY_BYTES=str(MAX_BODY_BYTES),
             MAR_SERVICEBUS_ENABLED="true",
             MAR_SERVICEBUS_QUEUE_DOCUMENTS="documents",
+            MAR_SERVICEBUS_QUEUE_IMAGES="images",
+            MAR_SERVICEBUS_QUEUE_AUDIO="audio",
             MAR_SERVICEBUS_QUEUE_VIDEO="video",
             MAR_SERVICEBUS_CONNECTION_STRING=(
                 f"Endpoint=sb://127.0.0.1:{os.getenv('MAR_TEST_SERVICEBUS_PORT', '5672')};"
@@ -267,6 +294,8 @@ def main():
             MAR_PROCESSING_ENABLED="true",
             MAR_PROCESSING_EXTRACTOR_URL=model,
             MAR_PROCESSING_DOCUMENT_EXTRACTOR_URL=endpoints["documents"],
+            MAR_PROCESSING_IMAGE_EXTRACTOR_URL=endpoints["images"],
+            MAR_PROCESSING_AUDIO_EXTRACTOR_URL=endpoints["audio"],
             MAR_PROCESSING_VIDEO_EXTRACTOR_URL=endpoints["video"],
             MAR_MODEL_BGE_M3_URL=model,
             MAR_MODEL_BGE_M3_REVISION="5617a9f61b028005a4858fdac845db406aefb181",

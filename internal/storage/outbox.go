@@ -10,6 +10,8 @@ type OutboxRoute string
 
 const (
 	OutboxDocuments OutboxRoute = "documents"
+	OutboxImages    OutboxRoute = "images"
+	OutboxAudio     OutboxRoute = "audio"
 	OutboxVideo     OutboxRoute = "video"
 )
 

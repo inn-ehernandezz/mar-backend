@@ -104,14 +104,21 @@ otherwise independent queues.
 At each cutover, keep one writer for the affected data. Confirm retries,
 cancellation and rollback at the boundary before moving the next component.
 
-### Documents and Video cutover
+### Format-specific processing cutover
 
-The document and query Compose stacks run `worker-documents` and `worker-video`
-against the `documents` and `video` queues. They call `media-documents` and
-`media-video` over the existing private extraction API. Audio, images and
-on-demand visual inspection keep using the shared media endpoint. The Go
-workers still use the existing checkpoint and indexing pipeline, including job
-leases, retries, cancellation and tenant-scoped vector writes.
+| Queue | Go consumer | Private extractor |
+|---|---|---|
+| `documents` | `worker-documents` | `media-documents` |
+| `images` | `worker-images` | `media` (images role) |
+| `audio` | `worker-audio` | `media-audio` |
+| `video` | `worker-video` | `media-video` |
+
+The document and query Compose stacks run all four pairs. Images exposes photo
+inspection and the SigLIP text endpoint used by visual search. Video exposes
+on-demand video inspection. The Go workers use the existing checkpoint and
+indexing pipeline, including leases, retries, cancellation and tenant-scoped
+vector writes. Deploy updated extractors before switching the API and workers
+to the new routing, so each endpoint can accept its assigned requests.
 
 The outbox stores the logical destination alongside the existing v1 message.
 Older outbox entries without a destination use `ingestion`. The general worker
@@ -122,9 +129,10 @@ For an existing local emulator, let active jobs finish before recreating the
 `servicebus` container with the updated queue configuration. Keep its SQL
 dependency and volumes. Then use the usual `make up-documents` or
 `make up-queries` workflow. Run `make test-api` with the updated emulator to
-verify that a document completes while the video job is queued and that a
-scheduled video retry survives a worker restart. The test uses synthetic model
-responses and measures functional separation.
+verify that each format reaches the index through its own worker, that audio
+stays queued while the image worker completes a job, and that a scheduled video
+retry survives a worker restart. The test uses synthetic model responses and
+measures functional separation.
 
 ## Baseline and comparison
 

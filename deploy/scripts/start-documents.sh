@@ -7,6 +7,7 @@ compose=("$@")
 accelerator=${MAR_PROCESSING_ACCELERATOR:-gpu}
 query_accelerator=${MAR_RAG_ACCELERATOR:-$accelerator}
 timeout=${MAR_PROCESSING_START_TIMEOUT:-600}
+media_services=(media media-documents media-audio media-video)
 
 case "$scope" in
     all|models|queries) ;;
@@ -185,7 +186,7 @@ start_gpu_media() {
     printf 'Whisper and Qwen3-VL: trying %s.\n' "$description"
     if "${trial[@]}" build media vision &&
         "${trial[@]}" up -d --no-build --wait --wait-timeout "$timeout" vision &&
-        "${trial[@]}" up -d --no-build --wait --wait-timeout "$timeout" media media-documents media-video; then
+        "${trial[@]}" up -d --no-build --wait --wait-timeout "$timeout" "${media_services[@]}"; then
         selected_compose=("${trial[@]}")
         return 0
     fi
@@ -210,7 +211,7 @@ if ! "$media_on_gpu"; then
     fi
     printf 'Whisper: starting on CPU.\n'
     "${selected_compose[@]}" build media
-    "${selected_compose[@]}" up -d --no-build --wait --wait-timeout "$timeout" media media-documents media-video
+    "${selected_compose[@]}" up -d --no-build --wait --wait-timeout "$timeout" "${media_services[@]}"
 fi
 
 if [[ "$scope" == queries ]]; then

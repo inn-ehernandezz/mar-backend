@@ -2,6 +2,7 @@ package processing
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,7 +39,7 @@ func (p *Pipeline) embedVisualText(ctx context.Context, query string) ([]float32
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(extractor.URL, "/")+"/embed-visual-text", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(cmp.Or(extractor.ImageURL, extractor.URL), "/")+"/embed-visual-text", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,7 @@
 package processing
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -24,7 +25,7 @@ func (p *Pipeline) InspectVideo(ctx context.Context, resource storage.Resource, 
 	}
 	defer blob.Body.Close()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(extractor.URL, "/")+"/inspect-video", blob.Body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(cmp.Or(extractor.VideoURL, extractor.URL), "/")+"/inspect-video", blob.Body)
 	if err != nil {
 		return nil, err
 	}

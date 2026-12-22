@@ -1,6 +1,7 @@
 package processing
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -33,7 +34,7 @@ func (p *Pipeline) InspectPhoto(ctx context.Context, resource storage.Resource, 
 func (e HTTPExtractor) inspectPhoto(ctx context.Context, resource storage.Resource, body io.Reader, question, region, contextText string) (PhotoObservation, error) {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(e.URL, "/")+"/inspect-image", body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(cmp.Or(e.ImageURL, e.URL), "/")+"/inspect-image", body)
 	if err != nil {
 		return PhotoObservation{}, err
 	}

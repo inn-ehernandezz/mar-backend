@@ -23,6 +23,8 @@ func FromConfig(cfg config.Config, objects storage.ObjectStore, resources storag
 		Extract: HTTPExtractor{
 			URL:              cfg.Processing.ExtractorURL,
 			DocumentURL:      cfg.Processing.DocumentExtractorURL,
+			ImageURL:         cfg.Processing.ImageExtractorURL,
+			AudioURL:         cfg.Processing.AudioExtractorURL,
 			VideoURL:         cfg.Processing.VideoExtractorURL,
 			Client:           &http.Client{},
 			MaxResponseBytes: checkpointLimit,

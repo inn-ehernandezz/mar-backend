@@ -3,6 +3,7 @@ package processing
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -42,6 +43,8 @@ func (e *RemoteError) Unwrap() error { return e.Cause }
 type HTTPExtractor struct {
 	URL              string
 	DocumentURL      string
+	ImageURL         string
+	AudioURL         string
 	VideoURL         string
 	Client           *http.Client
 	MaxResponseBytes int64
@@ -49,16 +52,19 @@ type HTTPExtractor struct {
 
 func (e HTTPExtractor) Extract(ctx context.Context, resource storage.Resource, body io.Reader) ([]Fragment, error) {
 	path, timeout := "/extract", 5*time.Minute
-	endpoint := e.URL
-	if media := MediaPipeline(resource.ContentType); media != "" {
+	endpoint := cmp.Or(e.DocumentURL, e.URL)
+	switch MediaPipeline(resource.ContentType) {
+	case "video":
 		path, timeout = "/transcribe", 17*time.Minute
-		if media == "video" && e.VideoURL != "" {
-			endpoint = e.VideoURL
+		endpoint = cmp.Or(e.VideoURL, e.URL)
+	case "audio":
+		path, timeout = "/transcribe", 17*time.Minute
+		endpoint = cmp.Or(e.AudioURL, e.URL)
+	default:
+		if SupportedImage(resource.ContentType) {
+			path = "/image"
+			endpoint = cmp.Or(e.ImageURL, e.URL)
 		}
-	} else if SupportedImage(resource.ContentType) {
-		path = "/image"
-	} else if e.DocumentURL != "" {
-		endpoint = e.DocumentURL
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

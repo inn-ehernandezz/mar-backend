@@ -12,4 +12,5 @@ services:
               device_ids: ["${MAR_PROCESSING_GPU_DEVICE:?No GPU selected}"]
               capabilities: [gpu]
   media-video: *cuda-media
+  media-audio: *cuda-media
   media-documents: *cuda-media
