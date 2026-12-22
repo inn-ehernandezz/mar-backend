@@ -285,3 +285,74 @@ AMD ROCm embedding server, `253df7b9661c` for the Vulkan vision server and
 `cdea9cf61b34` for both ROCm vLLM servers. The API configuration named
 `Qwen/Qwen3-1.7B`, `BAAI/bge-reranker-v2-m3` and BGE-M3 revision
 `5617a9f61b028005a4858fdac845db406aefb181`.
+
+### Observed local Compose cutover (2026-12-22)
+
+The application images were built from `11a21b3535834a39f0fc125dfaff9b575cbd6aaa`.
+The Go image `db203ab497a3` ran the gateway, Resources, Jobs, Index, RAG and
+the five Go consumers. The ROCm media image `b29d9f5be6d1` ran the four
+format-specific extractors. The four worker/extractor pairs correspond to
+four of the nine logical deployments. The fifth Go consumer was configured
+for the legacy ingestion queue. The API was available on local port `18082`. The
+gateway reported Resources, Jobs, Index and RAG ready. Private application
+listeners had no published host ports, and the Service Bus health check passed.
+
+The cutover drained active jobs and pending outbox entries before replacing the
+legacy API and worker. It reused the existing storage, Service Bus emulator,
+model volumes and inference servers. The embedding image was `c056c2f923c5`,
+the vision image was `253df7b9661c` and both vLLM servers used `cdea9cf61b34`.
+The AMD Radeon RX 9060 XT ran BGE-M3 with revision
+`5617a9f61b028005a4858fdac845db406aefb181` and Whisper Large v3 Turbo with
+revision `41f01f3fe87f28c78e2fbf8b568835947dd65ed9` through ROCm. Qwen3-VL-2B-Instruct
+used Vulkan. Qwen3-1.7B and BGE Reranker v2 M3 used the existing ROCm vLLM
+servers. Docling and SigLIP ran on CPU.
+
+Both target runs used corpus v1, a fresh tenant and the five existing synthetic
+fixtures. All five fixtures indexed successfully in both runs. The p95 compares
+the same seven successful cases across the four runs.
+
+| Run | Successful queries | Answer patterns | Citations | Abstentions | Query p95 | Runner exit |
+|---|---:|---:|---:|---:|---:|---:|
+| Baseline first | 7/8 | 6/6 | 6/6 | 1/1 | 7.293 s | 2 |
+| Baseline repeat | 7/8 | 6/6 | 6/6 | 1/1 | 4.871 s | 2 |
+| Phase 7 first | 7/8 | 6/6 | 6/6 | 1/1 | 6.427 s | 2 |
+| Phase 7 repeat | 7/8 | 6/6 | 6/6 | 1/1 | 5.909 s | 2 |
+
+`photo-describe-sign` returned HTTP `503` in both target runs. Its request IDs
+were `82f5498e-6347-43fe-9d9f-817d2eaa08fd` and
+`d2573279-f1fb-4a75-b315-0808fec249c4`. Resources returned the catalog entry
+and original bytes successfully. RAG recorded the error during photo inspection.
+The image extractor returned `503` after raising `JSONDecodeError` on an
+unterminated string in the vision completion. The open answer therefore remains
+unscored.
+
+A direct probe used the same fixture, image inspection prompt and schema. The
+vision server returned `finish_reason=length` at 120, 240 and 360 generated
+tokens. The JSON was incomplete at each limit. This reproduced the failure
+inside the vision completion path. Cross-tenant checks on the live stack
+returned `404` for foreign resource and job IDs, no search hits and no query
+citations.
+
+### Observed local document and video load (2026-12-22)
+
+Each stack used a fresh tenant and a warmed PDF and video. The idle sample
+submitted three copies of the same PDF with distinct idempotency keys. The
+mixed sample submitted two copies of the same video before the three PDFs.
+At the first mixed document submission one video was processing and the
+other was queued. One query against the already indexed PDF ran during each
+sample. Queue delay is `started_at - created_at` and total time is
+`completed_at - created_at`.
+
+| Stack and load | Document queue median | Document total median | Documents complete | Video total median | Indexed query |
+|---|---:|---:|---:|---:|---:|
+| Legacy, idle | 3.770 s | 6.097 s | 3/3 | — | 5.734 s |
+| Legacy, mixed | 13.341 s | 14.997 s | 3/3 | 9.457 s | 6.533 s |
+| Phase 7, idle | 5.175 s | 7.309 s | 3/3 | — | 9.286 s |
+| Phase 7, mixed | 9.661 s | 14.151 s | 3/3 | 23.839 s | 14.995 s |
+
+Both videos completed in each mixed sample and all four indexed queries
+answered correctly. The mixed sample's document queue median fell by 3.680 s
+across the cutover. The target had a higher idle document queue median, and
+its mixed video jobs and indexed query took longer. The legacy sample ran
+while application images were building. The samples are small and the stacks
+share inference hardware. These measurements describe the observed runs.
