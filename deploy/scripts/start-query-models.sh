@@ -105,7 +105,7 @@ start_query_models() {
             printf 'GPU mode requires Qwen3 and the reranker to start on GPU.\n' >&2
             return 1
         fi
-        # The API targets the GPU directly, including when a model is busy or fails.
+        # RAG targets the GPU directly, including when a model is busy or fails.
         export MAR_MODEL_QWEN3_URL="$MAR_MODEL_QWEN3_GPU_URL"
         export MAR_MODEL_RERANKER_URL="$MAR_MODEL_RERANKER_GPU_URL"
         export MAR_MODEL_QWEN3_GPU_URL=

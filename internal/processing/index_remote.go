@@ -15,6 +15,11 @@ import (
 
 const IndexPrefix = "/internal/v1/index"
 
+const indexResponseLimit = 4 << 20
+
+// Report results include source metadata for each fragment in the bounded checkpoint.
+const reportResponseLimit = checkpointLimit + maxFragments*2048
+
 type IndexCommand struct {
 	JobID      string `json:"job_id"`
 	ResourceID string `json:"resource_id"`
@@ -51,11 +56,25 @@ func (c *IndexClient) Search(ctx context.Context, tenant string, input IndexSear
 	var output struct {
 		Results []Result `json:"results"`
 	}
-	err := c.post(ctx, tenant, "/search", input, &output)
+	err := c.post(ctx, tenant, "/search", input, &output, indexResponseLimit)
 	return output.Results, err
 }
 
-func (c *IndexClient) post(ctx context.Context, tenant, path string, input, output any) error {
+// IndexReport identifies a report in the requested tenant.
+type IndexReport struct {
+	ResourceID string `json:"resource_id"`
+}
+
+// ReportFragments retrieves ordered evidence from the published report.
+func (c *IndexClient) ReportFragments(ctx context.Context, tenant, resourceID string) ([]Result, error) {
+	var output struct {
+		Results []Result `json:"results"`
+	}
+	err := c.post(ctx, tenant, "/report", IndexReport{ResourceID: resourceID}, &output, reportResponseLimit)
+	return output.Results, err
+}
+
+func (c *IndexClient) post(ctx context.Context, tenant, path string, input, output any, limit int64) error {
 	if err := storage.ValidateTenantID(tenant); err != nil {
 		return err
 	}
@@ -70,7 +89,7 @@ func (c *IndexClient) post(ctx context.Context, tenant, path string, input, outp
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Tenant-ID", tenant)
 	req.Header.Set("X-Request-ID", logging.RequestID(ctx))
-	if err := requestJSON(c.client.Do, req, 4<<20, output); err != nil {
+	if err := requestJSON(c.client.Do, req, limit, output); err != nil {
 		var remote *RemoteError
 		if errors.As(err, &remote) && remote.Code != "" {
 			return &Failure{Code: remote.Code, Permanent: remote.Permanent, Err: err}
@@ -93,13 +112,13 @@ func (p *Pipeline) RunJob(ctx context.Context, job storage.Job, resource storage
 	if err := stage("embedding", 25); err != nil {
 		return err
 	}
-	if err := p.Index.post(ctx, job.TenantID, "/stage", command, &struct{}{}); err != nil {
+	if err := p.Index.post(ctx, job.TenantID, "/stage", command, &struct{}{}, indexResponseLimit); err != nil {
 		return err
 	}
 	if err := stage("publishing", 95); err != nil {
 		return err
 	}
-	return p.Index.post(ctx, job.TenantID, "/publish", command, &struct{}{})
+	return p.Index.post(ctx, job.TenantID, "/publish", command, &struct{}{}, indexResponseLimit)
 }
 
 // StageIndex builds the full version from the immutable extraction checkpoint.

@@ -189,6 +189,24 @@ services:
     networks: [mar]
     healthcheck: *owner-health
 
+  rag:
+    profiles: [rag]
+    image: mar-backend/api:dev
+    command: ["rag"]
+    restart: unless-stopped
+    depends_on:
+      resources:
+        condition: service_healthy
+      index:
+        condition: service_healthy
+    environment:
+      MAR_SERVICE_NAME: mar-rag
+      MAR_HTTP_ADDR: 0.0.0.0:8080
+      MAR_RESOURCES_URL: http://resources:8080
+      MAR_INDEX_URL: http://index:8080
+    networks: [mar]
+    healthcheck: *owner-health
+
   servicebus-db:
     profiles: [messaging]
     restart: unless-stopped

@@ -23,14 +23,8 @@ import (
 
 // NewIndexRouter exposes the private index service on its own listener.
 func NewIndexRouter(cfg config.Config, logger *slog.Logger, checks *health.Registry, pipeline *processing.Pipeline, jobs ingestion.JobReader) http.Handler {
-	if cfg.Env != config.EnvDevelopment {
-		gin.SetMode(gin.ReleaseMode)
-	}
-	router := gin.New()
-	router.Use(RequestIDMiddleware(), RecoveryMiddleware(logger), AccessLogMiddleware(logger), TimeoutMiddleware(cfg.Server.RequestTimeout))
-	router.GET("/health/live", liveHandler())
-	router.GET("/health/ready", readyHandler(checks))
-	group := router.Group(processing.IndexPrefix, TenantMiddleware(config.TenancyConfig{Header: "X-Tenant-ID", RequireHeader: true}))
+	router := newServiceRouter(cfg, logger, checks)
+	group := router.Group(processing.IndexPrefix, TenantMiddleware(ownerTenancy))
 	group.POST("/search", func(c *gin.Context) {
 		var input processing.IndexSearch
 		if err := decodeDocumentRequest(c, &input); err != nil {
@@ -49,6 +43,20 @@ func NewIndexRouter(cfg config.Config, logger *slog.Logger, checks *health.Regis
 			search = processing.ContextSearch{Pipeline: pipeline}.Search
 		}
 		results, err := search(ctx, logging.TenantID(ctx), input.Query, strings.ToLower(input.ResourceID), input.Limit)
+		if err != nil {
+			indexError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"results": results})
+	})
+	group.POST("/report", func(c *gin.Context) {
+		var input processing.IndexReport
+		if err := decodeDocumentRequest(c, &input); err != nil || !ids.Valid(input.ResourceID) {
+			respondError(c, nil, apierr.InvalidArgument("invalid report resource"))
+			return
+		}
+		ctx := c.Request.Context()
+		results, err := pipeline.ReadReportFragments(ctx, logging.TenantID(ctx), strings.ToLower(input.ResourceID))
 		if err != nil {
 			indexError(c, err)
 			return

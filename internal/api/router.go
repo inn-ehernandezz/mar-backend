@@ -25,6 +25,7 @@ type RouterDeps struct {
 	JobService   *ingestion.JobService
 	ResourcesURL string
 	JobsURL      string
+	RAGURL       string
 }
 
 // NewRouter builds the HTTP router with the cross-cutting middleware and the
@@ -38,7 +39,11 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 	deps.resourceRoutes(v1, deps.ResourcesURL)
 	deps.jobRoutes(v1, deps.JobsURL)
 	v1.POST("/search", deps.searchDocuments)
-	v1.POST("/queries", deps.queryDocuments)
+	if deps.RAGURL == "" {
+		v1.POST("/queries", deps.queryDocuments)
+	} else {
+		v1.POST("/queries", upstreamProxy(deps.RAGURL, ragQueryPath, queryError))
+	}
 
 	router.NoRoute(noRouteHandler(deps.Logger))
 	router.NoMethod(noMethodHandler())

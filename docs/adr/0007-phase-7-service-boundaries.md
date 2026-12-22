@@ -208,6 +208,30 @@ conditional job operations, retry after a worker restarts, and recovery of an
 upload and reindex after restarting the two owners. The test configures an
 unreachable Table endpoint for the gateway, workers and index listener.
 
+### RAG queries cutover
+
+The query Compose profile runs `mar-api rag` as a private service. The API
+forwards `POST /v1/queries` to the [private query route](../../contracts/openapi/rag.internal.yaml)
+with the validated tenant, request ID and request deadline. Both routes use the
+same query handler and response schemas. A query outage is reported through the
+existing API error shape. Searches and the other public operations keep their
+own routes.
+
+RAG owns retrieval orchestration, reranking, generation and citation validation.
+It has no persistent store. It requests contextual search and published report
+fragments from Index, and uses the Resources contract to read catalog records
+and originals needed for CSV calculations or on-demand inspection. Image and
+video inspection use the existing private media extractor endpoints. Qwen3 and
+reranker endpoints, credentials and CPU/GPU fallback configuration are wired to
+RAG in the query overlay.
+
+Use `make up-queries` for the split topology. The embedded query path remains
+available to host deployments that run the API without `MAR_RAG_URL`. To roll
+back the query cutover, restore the previous API query configuration and model
+settings. There is no RAG data to migrate. `make test-api` verifies the gateway
+and private RAG process with synthetic inference before the full Compose and
+real-model comparison.
+
 ## Baseline and comparison
 
 Use the versioned [multimodal corpus](../../deploy/evaluation/corpus.json) and

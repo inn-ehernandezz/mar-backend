@@ -4,6 +4,9 @@ services:
       MAR_MODEL_QWEN3_VL_URL: http://vision:8000
       MAR_QDRANT_VISUAL_COLLECTION: visual_embeddings_siglip
       MAR_QDRANT_VISUAL_VECTOR_SIZE: "768"
+  rag:
+    environment:
+      MAR_MODEL_QWEN3_VL_URL: http://vision:8000
   worker: &vision-worker
     environment:
       MAR_MODEL_QWEN3_VL_URL: http://vision:8000

@@ -37,6 +37,10 @@ services:
     environment:
       <<: *document-settings
 
+  rag:
+    environment:
+      <<: *document-settings
+
   worker: &index-worker
     environment:
       <<: *document-settings

@@ -157,6 +157,9 @@ func (s *Service) queryVideoFrames(ctx context.Context, tenant, resourceID, ques
 	if err != nil {
 		return Response{}, true, err
 	}
+	if resource.TenantID != tenant {
+		return Response{}, true, storage.ErrTenantMismatch
+	}
 	if processing.MediaPipeline(resource.ContentType) != "video" || resource.Status != storage.ResourceProcessed {
 		return Response{}, false, nil
 	}

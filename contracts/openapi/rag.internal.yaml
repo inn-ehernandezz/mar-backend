@@ -1,0 +1,30 @@
+openapi: 3.0.3
+info:
+  title: MAR private RAG API
+  version: 1.0.0
+  description: Private query transport used by the public API gateway.
+servers:
+  - url: http://rag:8080
+paths:
+  /internal/v1/queries:
+    post:
+      operationId: queryWithEvidence
+      parameters:
+        - {$ref: "./openapi.yaml#/components/parameters/TenantID"}
+        - name: X-Request-ID
+          in: header
+          schema: {type: string, format: uuid}
+      requestBody:
+        $ref: "./openapi.yaml#/paths/~1v1~1queries/post/requestBody"
+      responses:
+        "200": {$ref: "./openapi.yaml#/paths/~1v1~1queries/post/responses/200"}
+        "400": {$ref: "./openapi.yaml#/components/responses/InvalidArgument"}
+        "401": {$ref: "./openapi.yaml#/components/responses/TenantRequired"}
+        "408":
+          description: The request was canceled.
+          content:
+            application/json:
+              schema: {$ref: "./openapi.yaml#/components/schemas/Error"}
+        "413": {$ref: "./openapi.yaml#/paths/~1v1~1queries/post/responses/413"}
+        "503": {$ref: "./openapi.yaml#/paths/~1v1~1queries/post/responses/503"}
+        "504": {$ref: "./openapi.yaml#/paths/~1v1~1queries/post/responses/504"}

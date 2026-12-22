@@ -21,12 +21,21 @@ import (
 )
 
 func ownerProxy(base string) gin.HandlerFunc {
+	return upstreamProxy(base, "", func(error) *apierr.Error {
+		return apierr.Unavailable("the owner service is unavailable")
+	})
+}
+
+func upstreamProxy(base, path string, mapError func(error) *apierr.Error) gin.HandlerFunc {
 	target, err := url.Parse(base)
 	if err != nil {
 		panic("invalid owner base URL")
 	}
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(req *httputil.ProxyRequest) {
+			if path != "" {
+				req.Out.URL.Path, req.Out.URL.RawPath = path, ""
+			}
 			req.SetURL(target)
 			req.Out.Header = make(http.Header)
 			for _, name := range []string{"Content-Type", "Idempotency-Key", "Accept-Encoding"} {
@@ -43,11 +52,15 @@ func ownerProxy(base string) gin.HandlerFunc {
 			return nil
 		},
 		ErrorLog: log.New(io.Discard, "", 0),
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, _ error) {
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if r.Context().Err() != nil {
+				err = r.Context().Err()
+			}
+			problem := mapError(err)
 			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusServiceUnavailable)
+			w.WriteHeader(apierr.HTTPStatus(problem.Code))
 			_ = json.NewEncoder(w).Encode(ErrorResponse{
-				Code: string(apierr.CodeUnavailable), Message: "the owner service is unavailable", RequestID: logging.RequestID(r.Context()),
+				Code: string(problem.Code), Message: problem.Message, RequestID: logging.RequestID(r.Context()),
 			})
 		},
 	}

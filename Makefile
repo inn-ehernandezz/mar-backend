@@ -3,7 +3,7 @@ GO ?= go
 COMPOSE_DIR := deploy/compose
 COMPOSE := docker compose --project-directory . -f $(COMPOSE_DIR)/compose.yaml
 DOCUMENTS_COMPOSE := $(COMPOSE) -f $(COMPOSE_DIR)/compose.documents.yaml --profile app --profile messaging --profile documents
-QUERIES_COMPOSE := $(DOCUMENTS_COMPOSE) -f $(COMPOSE_DIR)/compose.queries.yaml -f $(COMPOSE_DIR)/compose.queries.gpu.yaml
+QUERIES_COMPOSE := $(DOCUMENTS_COMPOSE) -f $(COMPOSE_DIR)/compose.queries.yaml -f $(COMPOSE_DIR)/compose.queries.gpu.yaml --profile rag
 ALL_DOCUMENT_MODELS := $(DOCUMENTS_COMPOSE) -f $(COMPOSE_DIR)/compose.vision.yaml
 ALL_QUERY_MODELS := $(QUERIES_COMPOSE) -f $(COMPOSE_DIR)/compose.vision.yaml --profile query-gpu --profile query-backup
 

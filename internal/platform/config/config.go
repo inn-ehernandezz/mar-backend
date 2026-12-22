@@ -35,6 +35,7 @@ type Config struct {
 	ServiceName  string
 	ResourcesURL string
 	JobsURL      string
+	RAGURL       string
 
 	Server     ServerConfig
 	Log        LogConfig
@@ -238,6 +239,7 @@ func Load() (Config, error) {
 
 	cfg.ResourcesURL = getString("MAR_RESOURCES_URL", "")
 	cfg.JobsURL = getString("MAR_JOBS_URL", "")
+	cfg.RAGURL = getString("MAR_RAG_URL", "")
 	cfg.Table.TableSubmissions = getString("MAR_TABLE_SUBMISSIONS", cfg.Table.TableSubmissions)
 
 	cfg.Processing.Enabled = getBool("MAR_PROCESSING_ENABLED", cfg.Processing.Enabled)
@@ -446,7 +448,7 @@ func (c Config) Validate() error {
 	}
 
 	for _, endpoint := range []struct{ name, value string }{
-		{"MAR_RESOURCES_URL", c.ResourcesURL}, {"MAR_JOBS_URL", c.JobsURL},
+		{"MAR_RESOURCES_URL", c.ResourcesURL}, {"MAR_JOBS_URL", c.JobsURL}, {"MAR_RAG_URL", c.RAGURL},
 	} {
 		if endpoint.value != "" {
 			if err := validateModelBaseURL(endpoint.name, endpoint.value); err != nil {

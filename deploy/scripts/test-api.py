@@ -18,6 +18,15 @@ from uuid import NAMESPACE_DNS, uuid4, uuid5
 
 CSV = b"id_venta,unidades\nV0003,2\n"
 ROW = "id_venta: V0003 | unidades: 2"
+REPORT_LINES = (
+    "Quarter; revenue",
+    "Q1; 10 EUR",
+    "Q2; 20 EUR",
+    "Q3; 30 EUR",
+    "Q4; 40 EUR",
+)
+REPORT = "\n".join(REPORT_LINES).encode()
+
 FIXTURES = Path(__file__).resolve().parents[1] / "evaluation"
 IMAGE = (FIXTURES / "gate.png").read_bytes()
 AUDIO = (FIXTURES / "meeting.wav").read_bytes()
@@ -39,6 +48,8 @@ class InferenceFixture(BaseHTTPRequestHandler):
                 status, result = 503, {"error": "temporary extractor failure"}
             else:
                 result = {"fragments": [{"text": ROW, "cells": "row 2"}]}
+        elif self.role == "documents" and self.path == "/extract" and body == REPORT:
+            result = {"fragments": [{"text": line, "page": 1} for line in REPORT_LINES]}
         elif self.role == "images" and self.path == "/image" and body == IMAGE:
             result = {"fragments": [{"text": "A sign reading Gate 42"}]}
         elif self.role == "audio" and self.path == "/transcribe" and body == AUDIO:
@@ -54,6 +65,27 @@ class InferenceFixture(BaseHTTPRequestHandler):
                 {"index": index, "embedding": [1] + [0] * 1023}
                 for index, _ in enumerate(json.loads(body)["input"])
             ]}
+        elif self.role == "images" and self.path == "/inspect-image" and body == IMAGE:
+            result = {"answer": "Gate 42", "observation": "The original photo shows a sign reading Gate 42."}
+        elif self.role == "reranker" and self.path == "/rerank":
+            ranking = json.loads(body)
+            if "Slow inference" in ranking["query"]:
+                sleep(1.5)
+            result = {"results": [
+                {"index": index, "relevance_score": 0.99}
+                for index, _ in enumerate(ranking["documents"])
+            ]}
+        elif self.role == "chat" and self.path == "/v1/chat/completions":
+            messages = json.loads(body)["messages"]
+            evidence = " ".join(message["content"] for message in messages[1:] if message.get("content"))
+            prompt = messages[0]["content"]
+            if "You decide if the quoted text" in prompt or "Decide whether" in prompt or "supported" in prompt:
+                result = {"reason": "The cited evidence gives the requested fact.", "supported": True}
+            elif "The meeting starts at noon" in evidence and "source_ids" in prompt:
+                result = {"answer": "The meeting starts at noon.", "source_ids": [1]}
+            else:
+                result = {"quotes": [{"source_id": 1, "quote": "The meeting starts at noon"}]}
+            result = {"choices": [{"message": {"role": "assistant", "content": json.dumps(result)}}]}
         else:
             status, result = 404, {"error": "unexpected inference request"}
         payload = json.dumps(result).encode()
@@ -61,7 +93,10 @@ class InferenceFixture(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
-        self.wfile.write(payload)
+        try:
+            self.wfile.write(payload)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # The query may already have timed out.
 
 
 def require(condition, message):
@@ -113,7 +148,7 @@ def stop_process(process):
         process.wait()
 
 
-def run(base, index_base, resources_base, jobs_base, start_worker, restart_owners):
+def run(base, index_base, resources_base, jobs_base, rag_base, start_worker, restart_owners, restart_rag):
     tenant, other = (f"api-test-{uuid4().hex}" for _ in range(2))
     boundary = uuid4().hex
     resources = "/v1/resources"
@@ -227,8 +262,8 @@ def run(base, index_base, resources_base, jobs_base, start_worker, restart_owner
     still_queued(audio_job)
     completed(audio_job, start_worker("audio"))
 
-    for submission, expected_text in ((image, "A sign reading Gate 42"), (audio, "The meeting starts at noon")):
-        scope = {"query": expected_text, "resource_id": submission["resource_id"]}
+    for fixture, expected_text in ((image, "A sign reading Gate 42"), (audio, "The meeting starts at noon")):
+        scope = {"query": expected_text, "resource_id": fixture["resource_id"]}
         hits, _ = request(base, "POST", "/v1/search", 200, tenant=tenant, body=scope)
         require(any(expected_text in hit["text"] for hit in hits["results"]), f"Media evidence was not indexed: {hits}")
 
@@ -278,6 +313,63 @@ def run(base, index_base, resources_base, jobs_base, start_worker, restart_owner
         else:
             require(answer["status"] == "insufficient_evidence" and not answer["sources"],
                     f"Unexpected answer outside tenant: {answer}")
+
+    report_resource = upload("annual-report", REPORT, filename="annual-report.txt")
+    completed("/v1/jobs/" + report_resource["job_id"])
+    report_id = report_resource["resource_id"]
+    report_route = "/internal/v1/index/report"
+    report, _ = request(index_base, "POST", report_route, 200, tenant=tenant, body={"resource_id": report_id})
+    require([fragment["text"] for fragment in report["results"]] == list(REPORT_LINES),
+            f"Published report lost its ordered evidence: {report}")
+    foreign_report, _ = request(index_base, "POST", report_route, 200, tenant=other, body={"resource_id": report_id})
+    require(not foreign_report["results"], "Published report crossed tenant boundaries")
+    report_answer, _ = request(base, "POST", "/v1/queries", 200, tenant=tenant,
+                               body={"query": "What was the annual revenue?", "resource_id": report_id})
+    require(report_answer["status"] == "answered" and report_answer["answer"] == "100 EUR"
+            and len(report_answer["sources"]) == 5
+            and all(source["resource_id"] == report_id for source in report_answer["sources"]),
+            f"Unexpected answer from the published report: {report_answer}")
+
+    rag_route = "/internal/v1/queries"
+    audio_question = {"query": "When does the meeting start?", "resource_id": audio["resource_id"]}
+    query_id = str(uuid4())
+    request(base, "POST", rag_route, 404, tenant=tenant, body=audio_question)
+    request(rag_base, "POST", rag_route, 401, body=audio_question)
+    request(rag_base, "POST", rag_route, 400, tenant="invalid/tenant", body=audio_question)
+    answer, headers = request(base, "POST", "/v1/queries", 200, tenant=tenant, body=audio_question,
+                              headers={"X-Request-ID": query_id})
+    require(headers.get_all("X-Request-ID") == [query_id], "RAG gateway changed the request ID")
+    require(answer["status"] == "answered" and answer["answer"] == "The meeting starts at noon."
+            and len(answer["sources"]) == 1 and answer["sources"][0]["resource_id"] == audio["resource_id"]
+            and answer["sources"][0]["start_ms"] == 0 and answer["sources"][0]["end_ms"] == 1000,
+            f"Unexpected cited transcript answer: {answer}")
+    photo_question = {"query": "What does the sign say?", "resource_id": image["resource_id"]}
+    photo, _ = request(base, "POST", "/v1/queries", 200, tenant=tenant, body=photo_question)
+    require(photo["status"] == "answered" and photo["answer"] == "Gate 42"
+            and photo["sources"][0]["resource_id"] == image["resource_id"]
+            and photo["sources"][0]["section"] == "Original photo observation",
+            f"Unexpected original photo answer: {photo}")
+
+    timeout, headers = request(
+        base, "POST", "/v1/queries", 504, tenant=tenant, headers={"X-Request-ID": query_id},
+        body={**audio_question, "query": audio_question["query"] + " Slow inference"},
+    )
+    require(timeout["code"] == "deadline_exceeded" and timeout["request_id"] == query_id
+            and headers.get_all("X-Request-ID") == [query_id], "RAG timeout lost its error or correlation")
+
+    def rag_outage():
+        error, headers = request(base, "POST", "/v1/queries", 503, tenant=tenant, body=audio_question,
+                                 headers={"X-Request-ID": query_id})
+        require(error["code"] == "unavailable" and error["request_id"] == query_id
+                and headers.get_all("X-Request-ID") == [query_id], "RAG outage lost its error or correlation")
+        request(base, "POST", "/v1/search", 200, tenant=tenant, body=question)
+        request(base, "GET", resource, 200, tenant=tenant)
+        request(base, "GET", job, 200, tenant=tenant)
+
+    restart_rag(rag_outage)
+    resumed_query, _ = request(base, "POST", "/v1/queries", 200, tenant=tenant, body=audio_question)
+    require(resumed_query == answer, "Restarting RAG changed the cited answer")
+
     def deterministic_id(*parts):
         return str(uuid5(NAMESPACE_DNS, "\x1f".join(parts) + "\x1f"))
 
@@ -318,10 +410,11 @@ def main():
     parser.add_argument("--index-port", type=int, default=18081)
     parser.add_argument("--resources-port", type=int, default=18083)
     parser.add_argument("--jobs-port", type=int, default=18084)
+    parser.add_argument("--rag-port", type=int, default=18085)
     args = parser.parse_args()
     with ExitStack() as stack:
         endpoints = {}
-        for role in ("shared", "documents", "images", "audio", "video"):
+        for role in ("shared", "documents", "images", "audio", "video", "reranker", "chat"):
             handler = partial(InferenceFixture, role=role)
             fixture = stack.enter_context(HTTPServer(("127.0.0.1", 0), handler))
             fixture.extractions = 0
@@ -359,8 +452,6 @@ def main():
             MAR_PROCESSING_VIDEO_EXTRACTOR_URL=endpoints["video"],
             MAR_MODEL_BGE_M3_URL=model,
             MAR_MODEL_BGE_M3_REVISION="5617a9f61b028005a4858fdac845db406aefb181",
-            MAR_MODEL_QWEN3_URL=model,
-            MAR_MODEL_RERANKER_URL=model,
         )
 
         def start(binary, route="", *, command=(), settings=None):
@@ -373,6 +464,8 @@ def main():
         resources_host = f"127.0.0.1:{args.resources_port}"
         jobs_host = f"127.0.0.1:{args.jobs_port}"
         index_base, resources_base, jobs_base = (f"http://{host}" for host in (index_host, resources_host, jobs_host))
+        rag_host = f"127.0.0.1:{args.rag_port}"
+        rag_base = f"http://{rag_host}"
         unreachable_blob = "http://127.0.0.1:1/devstoreaccount1"
         unreachable_table = "http://127.0.0.1:1/devstoreaccount1"
         actual_table = env["MAR_TABLE_ENDPOINT"]
@@ -407,8 +500,32 @@ def main():
         env.update(MAR_JOBS_URL=jobs_base, MAR_RESOURCES_URL=resources_base, MAR_TABLE_ENDPOINT=unreachable_table)
         wait_ready(index_base, start(args.api_binary, command=("index",), settings={"MAR_HTTP_ADDR": index_host}))
         env.update(MAR_INDEX_URL=index_base, MAR_QDRANT_URL="http://127.0.0.1:1")
-        wait_ready(base, start(args.api_binary))
-        run(base, index_base, resources_base, jobs_base, partial(start, args.worker_binary), restart_owners)
+
+        def start_rag():
+            process = start(args.api_binary, command=("rag",), settings={
+                "MAR_HTTP_ADDR": rag_host, "MAR_BLOB_ENDPOINT": unreachable_blob,
+                "MAR_JOBS_URL": "", "MAR_SERVICEBUS_ENABLED": "false",
+                "MAR_MODEL_QWEN3_URL": endpoints["chat"], "MAR_MODEL_RERANKER_URL": endpoints["reranker"],
+                "MAR_MODEL_QWEN3_VL_URL": endpoints["images"], "MAR_MODEL_REQUEST_TIMEOUT": "1s",
+                "MAR_MODEL_BGE_M3_URL": "http://127.0.0.1:1",
+            })
+            wait_ready(rag_base, process)
+            return process
+
+        rag = start_rag()
+
+        def restart_rag(during_outage):
+            nonlocal rag
+            stop_process(rag)
+            during_outage()
+            rag = start_rag()
+
+        # Only RAG can reach the chat and reranking fixtures. The gateway also has no Blob access.
+        wait_ready(base, start(args.api_binary, settings={
+            "MAR_RAG_URL": rag_base, "MAR_BLOB_ENDPOINT": unreachable_blob,
+        }))
+        run(base, index_base, resources_base, jobs_base, rag_base,
+            partial(start, args.worker_binary), restart_owners, restart_rag)
 
 
 

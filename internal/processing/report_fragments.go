@@ -14,6 +14,9 @@ func (p *Pipeline) ReadReportFragments(ctx context.Context, tenant, resourceID s
 	if err := storage.ValidateTenantID(tenant); err != nil {
 		return nil, err
 	}
+	if p.Index != nil {
+		return p.Index.ReportFragments(ctx, tenant, resourceID)
+	}
 	resource, err := p.Resources.Get(ctx, tenant, resourceID)
 	if errors.Is(err, storage.ErrNotFound) {
 		return nil, nil

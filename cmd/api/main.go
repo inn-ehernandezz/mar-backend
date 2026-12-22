@@ -15,13 +15,11 @@ import (
 
 	"mar-backend/internal/api"
 	"mar-backend/internal/ingestion"
-	"mar-backend/internal/platform/accelerator"
 	"mar-backend/internal/platform/config"
 	"mar-backend/internal/platform/health"
 	"mar-backend/internal/platform/logging"
 	"mar-backend/internal/platform/servicebus"
 	"mar-backend/internal/processing"
-	"mar-backend/internal/rag"
 	"mar-backend/internal/storage"
 )
 
@@ -42,7 +40,7 @@ func run(role string) error {
 		return fmt.Errorf("invalid configuration: %w", err)
 	}
 	switch role {
-	case "api", "index", "resources", "jobs":
+	case "api", "index", "resources", "jobs", "rag":
 	default:
 		return errors.New("unknown service role")
 	}
@@ -74,6 +72,10 @@ func run(role string) error {
 		}
 	}
 
+	if role == "api" && cfg.RAGURL != "" && (cfg.ResourcesURL == "" || cfg.Processing.IndexURL == "") {
+		return errors.New("MAR_RAG_URL requires remote Resources, Jobs and Index services")
+	}
+
 	logger := logging.New(logging.Config{
 		Level:       cfg.Log.Level,
 		Format:      cfg.Log.Format,
@@ -85,6 +87,27 @@ func run(role string) error {
 
 	// Readiness reflects the dependencies required by this service role.
 	checks := health.NewRegistry(5 * time.Second)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if role == "rag" {
+		return runRAG(ctx, cfg, logger, checks)
+	}
+	if role == "api" && cfg.RAGURL != "" {
+		index := processing.NewIndexClient(cfg.Processing.IndexURL)
+		checks.Register(
+			health.Check{Name: "index", Fn: index.Ping},
+			health.Check{Name: "resources", Fn: ingestion.NewOwnerClient(cfg.ResourcesURL).Ping},
+			health.Check{Name: "jobs", Fn: ingestion.NewOwnerClient(cfg.JobsURL).Ping},
+			health.Check{Name: "rag", Fn: ingestion.NewOwnerClient(cfg.RAGURL).Ping},
+		)
+		router := api.NewRouter(api.RouterDeps{
+			Config: cfg, Logger: logger, Health: checks,
+			ResourcesURL: cfg.ResourcesURL, JobsURL: cfg.JobsURL, RAGURL: cfg.RAGURL,
+			Processing: &processing.Pipeline{Index: index},
+		})
+		return serve(ctx, cfg, router, logger)
+	}
 
 	deps, err := buildDependencies(cfg, role, checks)
 	if err != nil {
@@ -105,8 +128,6 @@ func run(role string) error {
 		return err
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	routerDeps := api.RouterDeps{Config: cfg, Logger: logger, Health: checks}
 
 	var jobs interface {
@@ -174,32 +195,7 @@ func run(role string) error {
 		return serve(ctx, cfg, api.NewIndexRouter(cfg, logger, checks, routerDeps.Processing, jobs), logger)
 	}
 
-	var queries *rag.Service
-	if routerDeps.Processing != nil && cfg.Inference.Qwen3URL != "" && cfg.Inference.RerankerURL != "" {
-		models := cfg.Inference
-		client := &http.Client{
-			Timeout: models.RequestTimeout,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		}
-		queries = &rag.Service{
-			Search: processing.ContextSearch{Pipeline: routerDeps.Processing},
-			Tables: routerDeps.Processing,
-			Chat: rag.HTTPChat{ModelEndpoint: rag.ModelEndpoint{
-				URL: models.Qwen3URL, Model: models.Qwen3Model, APIKey: models.Qwen3APIKey,
-				Client: client, GPU: accelerator.NewGPU(models.Qwen3GPUURL, 2), MaxResponseBytes: models.MaxResponseBytes,
-			}},
-			Ranker: rag.HTTPReranker{ModelEndpoint: rag.ModelEndpoint{
-				URL: models.RerankerURL, Model: models.RerankerModel, APIKey: models.RerankerAPIKey,
-				Client: client, GPU: accelerator.NewGPU(models.RerankerGPUURL, 1), MaxResponseBytes: models.MaxResponseBytes,
-			}},
-		}
-		if models.Qwen3VisionURL != "" {
-			queries.Photos = routerDeps.Processing
-		}
-	}
-	routerDeps.Queries = queries
+	routerDeps.Queries = configureQueries(cfg, routerDeps.Processing)
 	routerDeps.ResourcesURL, routerDeps.JobsURL = cfg.ResourcesURL, cfg.JobsURL
 	return serve(ctx, cfg, api.NewRouter(routerDeps), logger)
 }

@@ -20,6 +20,9 @@ func (s *Service) queryOriginalPhoto(ctx context.Context, tenant, resourceID, qu
 	if err != nil {
 		return Response{}, true, err
 	}
+	if resource.TenantID != tenant {
+		return Response{}, true, storage.ErrTenantMismatch
+	}
 	if !processing.SupportedImage(resource.ContentType) {
 		return Response{}, false, nil
 	}
